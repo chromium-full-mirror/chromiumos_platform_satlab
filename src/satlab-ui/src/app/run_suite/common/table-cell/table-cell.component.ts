@@ -23,15 +23,21 @@ export class TableCellComponent {
 
   getStatusClass(status: string): string {
     switch (status) {
-      case Status.COMPLETED:
+      case Status.PASSED:
         return 'bg-green-100 text-green-800';
       case Status.FAILED:
         return 'bg-red-100 text-red-800';
-      case Status.IN_PROGRESS:
+      case Status.NEEDS_YOUR_ACTION:
+        return 'bg-red-50 text-red-700';
+      case Status.TESTING:
         return 'bg-yellow-100 text-yellow-800';
-      case Status.SCHEDULED:
+      case Status.WAITING_TO_START:
         return 'bg-blue-100 text-blue-800';
-      case Status.CANCELLED:
+      case Status.GOOGLE_INVESTIGATING:
+        return 'bg-purple-100 text-purple-800';
+      case Status.STOPPED:
+      case Status.STOPPING:
+      case Status.STOP_FAILED:
         return 'bg-orange-100 text-orange-800';
       case Status.UNKNOWN:
       default:

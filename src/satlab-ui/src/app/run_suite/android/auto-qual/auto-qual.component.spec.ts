@@ -1,21 +1,29 @@
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  TestBed,
+  fakeAsync,
+  flushMicrotasks,
+} from '@angular/core/testing';
 import {RouterTestingModule} from '@angular/router/testing';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
-import {of} from 'rxjs';
+import {of, throwError} from 'rxjs';
 import {AndroidService} from 'app/services/android.service';
 import {SatlabRpcService} from 'app/services/satlab-rpc.service';
 import {NotificationService} from 'app/services/notification.service';
 import {
+  CancelTestEffortResponse,
   CreateTestEffortResponse,
   ListTestEffortsResponse,
+  TestEffort,
 } from 'app/services/satlabrpc_pb';
 
-import {AutoQualComponent} from './auto-qual.component';
+import {AutoQualComponent, Status} from './auto-qual.component';
 
 describe('AutoQualComponent', () => {
   let component: AutoQualComponent;
   let fixture: ComponentFixture<AutoQualComponent>;
   let androidServiceSpy: jasmine.SpyObj<AndroidService>;
+  let notificationSpy: jasmine.SpyObj<NotificationService>;
 
   beforeEach(() => {
     androidServiceSpy = jasmine.createSpyObj('AndroidService', [
@@ -39,7 +47,7 @@ describe('AutoQualComponent', () => {
     ]);
     rpcServiceSpy.listEnrolledDUTs.and.returnValue(Promise.resolve([]));
 
-    const notificationSpy = jasmine.createSpyObj('NotificationService', [
+    notificationSpy = jasmine.createSpyObj('NotificationService', [
       'info',
       'error',
     ]);
@@ -166,4 +174,115 @@ describe('AutoQualComponent', () => {
       })
     );
   });
+
+  describe('test effort list', () => {
+    const CASES: Array<[TestEffort.State, Status, boolean]> = [
+      [TestEffort.State.STATE_UNSPECIFIED, Status.UNKNOWN, false],
+      [TestEffort.State.CREATED, Status.WAITING_TO_START, false],
+      [TestEffort.State.QUEUED, Status.WAITING_TO_START, false],
+      [TestEffort.State.INCOMPLETE, Status.TESTING, false],
+      [TestEffort.State.UNREPORTED, Status.TESTING, false],
+      [TestEffort.State.RUNNING, Status.TESTING, false],
+      [TestEffort.State.BLOCKED, Status.NEEDS_YOUR_ACTION, false],
+      [TestEffort.State.INVESTIGATING, Status.GOOGLE_INVESTIGATING, false],
+      [TestEffort.State.SUCCEEDED, Status.PASSED, true],
+      [TestEffort.State.NOT_APPLICABLE, Status.PASSED, true],
+      [TestEffort.State.FAILED, Status.FAILED, true],
+      [TestEffort.State.CANCEL_REQUESTED, Status.STOPPING, true],
+      [TestEffort.State.CANCELLED, Status.STOPPED, true],
+      [TestEffort.State.CANCEL_FAILED, Status.STOP_FAILED, false],
+    ];
+
+    CASES.forEach(([state, expectedStatus, cancelDisabled]) => {
+      it(`should show state ${state} as ${expectedStatus}`, () => {
+        const effort = new TestEffort()
+          .setId('effort-1')
+          .setState(state)
+          .setStatusMessage('A status message');
+        androidServiceSpy.listTestEfforts.and.returnValue(
+          of(new ListTestEffortsResponse().setEffortsList([effort]))
+        );
+
+        const comp = component as unknown as TestComponent;
+        comp.onReloadTestRecordsClicked();
+
+        const record = comp.testRecords()[0];
+        expect(record.status).toEqual({
+          status: expectedStatus,
+          message: 'A status message',
+        });
+        expect(record.actions[0].isDisabled).toBe(cancelDisabled);
+      });
+    });
+
+    it('should show an unknown state as Unknown and keep Cancel enabled', () => {
+      const effort = new TestEffort()
+        .setId('effort-1')
+        .setState(99 as TestEffort.State);
+      androidServiceSpy.listTestEfforts.and.returnValue(
+        of(new ListTestEffortsResponse().setEffortsList([effort]))
+      );
+
+      const comp = component as unknown as TestComponent;
+      comp.onReloadTestRecordsClicked();
+
+      const record = comp.testRecords()[0];
+      expect(record.status.status).toBe(Status.UNKNOWN);
+      expect(record.actions[0].isDisabled).toBeFalse();
+    });
+  });
+
+  describe('cancel', () => {
+    beforeEach(() => {
+      spyOn(window, 'confirm').and.returnValue(true);
+      androidServiceSpy.listTestEfforts.calls.reset();
+    });
+
+    it('should request cancellation and reload the list', fakeAsync(() => {
+      androidServiceSpy.cancelTestEffort.and.returnValue(
+        of(new CancelTestEffortResponse())
+      );
+
+      (component as unknown as TestComponent).onCancelActionClicked(
+        'effort-1'
+      );
+      flushMicrotasks();
+
+      expect(androidServiceSpy.cancelTestEffort).toHaveBeenCalledWith(
+        'effort-1'
+      );
+      expect(notificationSpy.info).toHaveBeenCalledWith(
+        'Cancellation of test effort effort-1 requested.',
+        {dismiss: true}
+      );
+      expect(androidServiceSpy.listTestEfforts).toHaveBeenCalled();
+    }));
+
+    it('should show the error and reload the list', fakeAsync(() => {
+      androidServiceSpy.cancelTestEffort.and.returnValue(
+        throwError(() => 'FAILED_PRECONDITION')
+      );
+
+      (component as unknown as TestComponent).onCancelActionClicked(
+        'effort-1'
+      );
+      flushMicrotasks();
+
+      expect(notificationSpy.error).toHaveBeenCalledWith(
+        'Cancel Test Effort failed: FAILED_PRECONDITION',
+        {dismiss: false}
+      );
+      expect(androidServiceSpy.listTestEfforts).toHaveBeenCalled();
+    }));
+  });
 });
+
+/** Protected members of AutoQualComponent used by the tests. */
+interface TestComponent {
+  onReloadTestRecordsClicked: () => void;
+  onCancelActionClicked: (recordId: string) => void;
+  testRecords: () => Array<{
+    status: {status: Status; message?: string};
+    actions: Array<{isDisabled: boolean}>;
+  }>;
+}

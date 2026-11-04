@@ -1328,22 +1328,34 @@ message CreateTestEffortResponse {
   string id = 1;
 }
 
-// NEXT_TAG = 14
+// NEXT_TAG = 15
 message TestEffort {
 
-  // NEXT_TAG = 10
+  // NEXT_TAG = 14
   // The possible states of a test effort.
+  //
+  // SUCCEEDED, NOT_APPLICABLE, FAILED and CANCELLED are final (see
+  // FAILED for an exception); all other values may still change. New
+  // values may be added in the future. Clients should treat unrecognized
+  // values as a state that is not final.
   enum State {
     // No test effort state is specified.
     STATE_UNSPECIFIED = 0;
 
-    // The test effort is created.
+    // The test effort is created. Superseded by QUEUED; clients should treat
+    // both values the same way.
     CREATED = 1;
 
-    // The test effort has incomplete results.
+    // The test effort has incomplete results. Superseded by RUNNING and
+    // INVESTIGATING: servers that do not report INVESTIGATING report those
+    // test efforts as INCOMPLETE; when set, status_message describes the
+    // actual state.
     INCOMPLETE = 2;
 
-    // The test effort has failed.
+    // The test effort has failed. Servers that do not report BLOCKED, or
+    // that do not report a time-limit stop as CANCELLED, report those test
+    // efforts as FAILED; when set, status_message describes the actual
+    // state.
     FAILED = 3;
 
     // The test effort has unreported results.
@@ -1358,11 +1370,30 @@ message TestEffort {
     // The test effort is requested to be cancelled.
     CANCEL_REQUESTED = 7;
 
-    // The test effort is cancelled.
+    // The test effort is stopped, either because the requester cancelled it or
+    // because it reached its time limit. See status_message for the reason.
     CANCELLED = 8;
 
     // The cancelling the test effort failed.
     CANCEL_FAILED = 9;
+
+    // No test of the test effort has run yet; it is waiting for pickup, for a
+    // free device, or for a previous stage to finish.
+    QUEUED = 10;
+
+    // Testing has started: tests are running, retrying, awaiting results, or
+    // being re-checked by Google, or a later stage is waiting to start after
+    // an earlier stage finished.
+    RUNNING = 11;
+
+    // The test effort cannot make progress until the requester acts, for
+    // example by fixing the request settings or repairing a device.
+    BLOCKED = 12;
+
+    // The test effort is delayed by a problem on Google's side, such as a lab,
+    // test harness, or system problem, or its status is temporarily unknown.
+    // Google is investigating; no action is needed from the requester.
+    INVESTIGATING = 13;
   }
 
   // NEXT_TAG = 5
@@ -1491,7 +1522,7 @@ message TestEffort {
   // Testhaus link.
   string testhaus_url = 7;
 
-  // Overall result of the test effort.
+  // The current state of the test effort.
   State state = 8;
 
   // The time when the test effort was created.
@@ -1514,6 +1545,12 @@ message TestEffort {
 
   // Optional. Firmware configurations to test against.
   repeated FirmwareConfig firmware_configs = 13;
+
+  // Output only. A human-readable sentence in English that explains the
+  // current state, for example "Waiting for a lab device". Intended for
+  // display only and its wording may change; use state for programmatic
+  // decisions.
+  string status_message = 14;
 }
 
 // NEXT_TAG = 2

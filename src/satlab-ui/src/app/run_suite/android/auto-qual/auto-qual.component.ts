@@ -44,13 +44,18 @@ export interface FirmwareRow {
   version: string;
 }
 
+/** Partner-facing AutoQual test effort statuses. */
 export enum Status {
-  SCHEDULED = 'Scheduled',
-  IN_PROGRESS = 'In progress',
+  WAITING_TO_START = 'Waiting to start',
+  TESTING = 'Testing',
+  NEEDS_YOUR_ACTION = 'Needs your action',
+  GOOGLE_INVESTIGATING = 'Google is investigating',
+  PASSED = 'Passed',
   FAILED = 'Failed',
+  STOPPED = 'Stopped',
+  STOPPING = 'Stopping',
+  STOP_FAILED = 'Stop failed',
   UNKNOWN = 'Unknown',
-  COMPLETED = 'Completed',
-  CANCELLED = 'Cancelled',
 }
 
 @Component({
@@ -311,22 +316,29 @@ export class AutoQualComponent implements OnInit, OnDestroy {
   private readonly SCROLL_BOTTOM_DIFF = 5;
   private pageToken = signal<string>('');
   private isEndOfList = signal<boolean>(false);
-  private readonly STATE_MAPPING: Partial<Record<TestEffort.State, Status>> = {
-    [TestEffort.State.STATE_UNSPECIFIED]: Status.SCHEDULED,
-    [TestEffort.State.CREATED]: Status.SCHEDULED,
-    [TestEffort.State.INCOMPLETE]: Status.IN_PROGRESS,
+  private readonly STATE_MAPPING: Record<TestEffort.State, Status> = {
+    [TestEffort.State.STATE_UNSPECIFIED]: Status.UNKNOWN,
+    [TestEffort.State.CREATED]: Status.WAITING_TO_START,
+    [TestEffort.State.QUEUED]: Status.WAITING_TO_START,
+    [TestEffort.State.INCOMPLETE]: Status.TESTING,
+    [TestEffort.State.UNREPORTED]: Status.TESTING,
+    [TestEffort.State.RUNNING]: Status.TESTING,
+    [TestEffort.State.BLOCKED]: Status.NEEDS_YOUR_ACTION,
+    [TestEffort.State.INVESTIGATING]: Status.GOOGLE_INVESTIGATING,
+    [TestEffort.State.SUCCEEDED]: Status.PASSED,
+    [TestEffort.State.NOT_APPLICABLE]: Status.PASSED,
     [TestEffort.State.FAILED]: Status.FAILED,
-    [TestEffort.State.UNREPORTED]: Status.IN_PROGRESS,
-    [TestEffort.State.SUCCEEDED]: Status.COMPLETED,
-    [TestEffort.State.CANCEL_REQUESTED]: Status.CANCELLED,
-    [TestEffort.State.CANCELLED]: Status.CANCELLED,
-    [TestEffort.State.CANCEL_FAILED]: Status.CANCELLED,
+    [TestEffort.State.CANCEL_REQUESTED]: Status.STOPPING,
+    [TestEffort.State.CANCELLED]: Status.STOPPED,
+    [TestEffort.State.CANCEL_FAILED]: Status.STOP_FAILED,
   };
 
+  // A rejected cancellation may be retried, so STOP_FAILED stays cancelable.
   private readonly notCancelableStatus: Status[] = [
+    Status.PASSED,
     Status.FAILED,
-    Status.CANCELLED,
-    Status.COMPLETED,
+    Status.STOPPED,
+    Status.STOPPING,
   ];
 
   private refs: EffectRef[] = [];
@@ -710,7 +722,7 @@ export class AutoQualComponent implements OnInit, OnDestroy {
               },
               testplan: {str: testplan},
               createdAt: {date: date},
-              status: {status: status},
+              status: {status: status, message: eff.getStatusMessage()},
               resultsLink: {link: resultLink},
               actions: [
                 {
@@ -797,14 +809,18 @@ export class AutoQualComponent implements OnInit, OnDestroy {
     ).subscribe({
       next: () => {
         this.notification.info(
-          `Test effort ${testEffortID} cancelled successfully. Please refresh the page.`,
+          `Cancellation of test effort ${testEffortID} requested.`,
           {dismiss: true}
         );
+        // Reload after the loading wrapper of this call has finished.
+        queueMicrotask(() => this.onReloadTestRecordsClicked());
       },
       error: err => {
         this.notification.error(`Cancel Test Effort failed: ${err}`, {
           dismiss: false,
         });
+        // The effort may have changed state, e.g. finished before the request.
+        queueMicrotask(() => this.onReloadTestRecordsClicked());
       },
     });
   }
@@ -963,6 +979,8 @@ export type StringCell = {
 
 export type StatusCell = {
   status: Status;
+  // Explanation of the status shown below the chip and as its tooltip, if any.
+  message?: string;
 };
 
 export type DateCell = {
