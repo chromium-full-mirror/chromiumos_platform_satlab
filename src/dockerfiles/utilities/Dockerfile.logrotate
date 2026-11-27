@@ -1,8 +1,32 @@
+# Copyright 2023 The Chromium OS Authors. All rights reserved.
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
 ARG BASE_REGISTRY_URI=us-docker.pkg.dev/chromeos-partner-moblab/base-containers
 
-FROM ${BASE_REGISTRY_URI}/blacklabelops/logrotate:latest
+FROM ${BASE_REGISTRY_URI}/debian:trixie-slim
+
+# Install logrotate with anacron (which satisfies logrotate's cron-daemon
+# dependency using only libc6, avoiding full systemd/libsystemd-shared) and
+# tini for clean signal handling.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        anacron \
+        logrotate \
+        tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /logrotate-status
 
 ARG UID=246
 
-RUN addgroup --gid $UID moblab && adduser --ingroup moblab --uid $UID \
-    --disabled-password --gecos "" moblab
+RUN groupadd --system --gid "${UID}" moblab \
+    && useradd --system --gid "${UID}" --uid "${UID}" --no-create-home --shell /usr/sbin/nologin moblab \
+    && chown moblab:moblab /logrotate-status
+
+COPY --chmod=0755 dockerfiles/utilities/logrotate-entrypoint.sh /usr/local/bin/logrotate-entrypoint.sh
+
+VOLUME ["/logrotate-status"]
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/logrotate-entrypoint.sh"]
+CMD ["cron"]

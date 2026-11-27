@@ -31,9 +31,9 @@ steps:
     name: "gcr.io/cloud-builders/docker"
     args: [ "pull", "${_BASE_REGISTRY_URI}/alpine:3.17_alpha20220715-edge" ]
     waitFor: [ '-' ]
-  - id: blacklabelops-logrotate
+  - id: debian-trixie-slim
     name: "gcr.io/cloud-builders/docker"
-    args: ["pull", "${_BASE_REGISTRY_URI}/blacklabelops/logrotate:latest"]
+    args: ["pull", "${_BASE_REGISTRY_URI}/debian:trixie-slim"]
     waitFor: ['-']
   - id: otelcol-google
     name: "gcr.io/cloud-builders/docker"
@@ -159,6 +159,7 @@ steps:
     args:
       [
         "build",
+        "--build-arg", "BASE_REGISTRY_URI=${_BASE_REGISTRY_URI}",
         "--build-arg", "REGISTRY_URI=${_REGISTRY_URI}",
         "--build-arg", "LABEL=${__LABEL}",
         "--build-arg", "BUILD_VERSION=${__BUILD_VERSION}",
@@ -170,7 +171,7 @@ steps:
     env:
       - "DOCKER_BUILDKIT=1"
     waitFor:
-      - "blacklabelops-logrotate"
+      - "debian-trixie-slim"
 
   - id: protoc
     name: "gcr.io/cloud-builders/docker"
