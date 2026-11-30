@@ -2,10 +2,22 @@
   <p [class.show]="show && message !== ''" class="message hide">
     {{ message }}
   </p>
-  <mat-progress-bar
-    [class.show]="show"
-    class="loading hide"
-    mode="indeterminate"
-  >
-  </mat-progress-bar>
+  <div [class.show]="show" class="bar-row hide">
+    <mat-progress-bar
+      class="loading"
+      [mode]="progress !== undefined ? 'determinate' : 'indeterminate'"
+      [value]="progress ?? 0"
+    >
+    </mat-progress-bar>
+    <button
+      *ngIf="cancellable"
+      type="button"
+      class="cancel-button"
+      aria-label="Cancel"
+      matTooltip="Cancel"
+      (click)="onCancelClicked()"
+    >
+      <mat-icon>close</mat-icon>
+    </button>
+  </div>
 </div>

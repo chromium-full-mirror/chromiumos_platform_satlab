@@ -1,6 +1,28 @@
 import {TestBed} from '@angular/core/testing';
+import {
+  PrefetchArtifactsRequest,
+  PrefetchArtifactsResponse,
+} from './satlabrpc_pb';
+import {PrefetchProgress, RunService} from './run.service';
 
-import {RunService} from './run.service';
+type StreamListeners = {
+  data?: (resp: PrefetchArtifactsResponse) => void;
+  error?: (err: unknown) => void;
+  end?: () => void;
+};
+
+function createFakeStream() {
+  const listeners: StreamListeners = {};
+  const cancelSpy = jasmine.createSpy('cancel');
+  const stream = {
+    on(event: keyof StreamListeners, cb: never) {
+      listeners[event] = cb;
+      return stream;
+    },
+    cancel: cancelSpy,
+  };
+  return {stream, listeners, cancelSpy};
+}
 
 describe('RunService', () => {
   let service: RunService;
@@ -12,5 +34,93 @@ describe('RunService', () => {
 
   it('should be created', () => {
     expect(service).toBeTruthy();
+  });
+
+  it('streams prefetch progress updates and builds request fields', () => {
+    const {stream, listeners, cancelSpy} = createFakeStream();
+    let capturedReq: PrefetchArtifactsRequest | undefined;
+    const fakeClient = {
+      prefetchArtifacts: jasmine
+        .createSpy('prefetchArtifacts')
+        .and.callFake((req: PrefetchArtifactsRequest) => {
+          capturedReq = req;
+          return stream;
+        }),
+    };
+    (service as unknown as {client: unknown}).client = fakeClient;
+
+    const received: PrefetchProgress[] = [];
+    let completed = false;
+
+    service
+      .prefetchArtifacts({
+        build: '15900000',
+        target: 'brya-trunk_staging-user',
+        useSignedImage: true,
+        testBuild: '15901438',
+        testTarget: 'desktop_test_suites_x86_64',
+        tagIncludes: ['suite:cts'],
+        testNameIncludes: ['tradefed.cts.CtsFoo'],
+      })
+      .subscribe({
+        next: progress => received.push(progress),
+        complete: () => {
+          completed = true;
+        },
+      });
+
+    expect(capturedReq).toBeDefined();
+    expect(capturedReq!.getBuild()).toBe('15900000');
+    expect(capturedReq!.getTarget()).toBe('brya-trunk_staging-user');
+    expect(capturedReq!.getUseSignedImage()).toBeTrue();
+    expect(capturedReq!.getTestBuild()).toBe('15901438');
+    expect(capturedReq!.getTestTarget()).toBe('desktop_test_suites_x86_64');
+    expect(capturedReq!.getTagIncludesList()).toEqual(['suite:cts']);
+    expect(capturedReq!.getTestNameIncludesList()).toEqual([
+      'tradefed.cts.CtsFoo',
+    ]);
+
+    const msg = new PrefetchArtifactsResponse()
+      .setFileName('android-cts.zip')
+      .setStage(PrefetchArtifactsResponse.Stage.CACHING)
+      .setPercent(42)
+      .setBytesDone(420)
+      .setBytesTotal(1000)
+      .setMessage('Caching android-cts.zip... 42%')
+      .setArtifactIndex(2)
+      .setArtifactCount(2);
+
+    listeners.data!(msg);
+    listeners.end!();
+
+    expect(received.length).toBe(1);
+    expect(received[0]).toEqual({
+      fileName: 'android-cts.zip',
+      stage: PrefetchArtifactsResponse.Stage.CACHING,
+      percent: 42,
+      bytesDone: 420,
+      bytesTotal: 1000,
+      message: 'Caching android-cts.zip... 42%',
+      artifactIndex: 2,
+      artifactCount: 2,
+    });
+    expect(completed).toBeTrue();
+    expect(cancelSpy).not.toHaveBeenCalled();
+  });
+
+  it('cancels stream when unsubscribed before completion', () => {
+    const {stream, cancelSpy} = createFakeStream();
+    (service as unknown as {client: unknown}).client = {
+      prefetchArtifacts: jasmine
+        .createSpy('prefetchArtifacts')
+        .and.returnValue(stream),
+    };
+
+    const sub = service
+      .prefetchArtifacts({build: '15900000', target: 'brya-userdebug'})
+      .subscribe();
+    sub.unsubscribe();
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
 });

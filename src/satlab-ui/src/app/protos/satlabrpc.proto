@@ -40,6 +40,7 @@ service SatlabRpcService {
   rpc RunAndroidLabqual (RunAndroidLabqualRequest) returns (RunAndroidLabqualResponse);
   rpc ListDrive (ListDriveRequest) returns (ListDriveResponse);
   rpc GetXtsPins(GetXtsPinsRequest) returns (GetXtsPinsResponse);
+  rpc PrefetchArtifacts(PrefetchArtifactsRequest) returns (stream PrefetchArtifactsResponse);
 
   // Autoqual
   rpc ListTestEfforts(ListTestEffortsRequest) returns (ListTestEffortsResponse);
@@ -1672,4 +1673,65 @@ message TaskBuildLinkResponse {
   // True once build_link is populated and polling can stop; false while the
   // task is still queued in Scheduke.
   bool is_ready = 2;
+}
+
+// NEXT_TAG = 11
+message PrefetchArtifactsRequest {
+  // Android Desktop OS build ID (empty if skipping OS provisioning).
+  string build = 1;
+  // Android Desktop OS build target (e.g., "brya-trunk_staging-userdebug").
+  string target = 2;
+  // Whether to prefetch the signed recovery image for -user targets.
+  bool use_signed_image = 3;
+  // Whether to prefetch the fastboot image instead of the recovery image.
+  bool use_fastboot = 4;
+  // xTS test build ID (Android Build ID or Google Drive file ID).
+  string test_build = 5;
+  // xTS test build target (required for Android Build test_build, empty for
+  // Google Drive).
+  string test_target = 6;
+  // Optional explicit xTS suite type (e.g., "cts", "gts", "sts", "vts", "dts").
+  // When empty, resolved from testplan, tag_includes, and test_name_includes.
+  string test_type = 7;
+  // Optional testplan name, tag_includes, and test_name_includes used to
+  // resolve the suite type and Drive folder when test_type is not set.
+  string testplan = 8;
+  repeated string tag_includes = 9;
+  repeated string test_name_includes = 10;
+}
+
+// NEXT_TAG = 9
+message PrefetchArtifactsResponse {
+  // NEXT_TAG = 6
+  enum Stage {
+    STAGE_UNSPECIFIED = 0;
+    // Checking metadata / resolving artifact URL.
+    RESOLVING = 1;
+    // Downloading missing slices into the Satlab cache.
+    CACHING = 2;
+    // Reading cached slices to verify the full-file CRC32C checksum.
+    VERIFYING = 3;
+    // Artifact was already completely cached.
+    ALREADY_CACHED = 4;
+    // Artifact has been downloaded and cached successfully.
+    COMPLETED = 5;
+  }
+
+  // Name of the artifact currently being processed (e.g.,
+  // "android-desktop_recovery_image.bin.zst" or "android-cts.zip").
+  string file_name = 1;
+  // Current stage for this artifact.
+  Stage stage = 2;
+  // Completion percentage (0-100) for the current stage.
+  int32 percent = 3;
+  // Bytes processed so far in the current stage.
+  int64 bytes_done = 4;
+  // Total bytes expected in the current stage.
+  int64 bytes_total = 5;
+  // Human-readable status message (e.g., "Caching android-cts.zip... 42%").
+  string message = 6;
+  // 1-based index of the current artifact being prefetched.
+  int32 artifact_index = 7;
+  // Total number of artifacts being prefetched in this request.
+  int32 artifact_count = 8;
 }

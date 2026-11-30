@@ -5,9 +5,40 @@ import {
 } from '../models/run_suite_fields';
 import {getRPCHost} from '../utils/misc';
 import {SatlabRpcServiceClient} from './SatlabrpcServiceClientPb';
-import {AdvancedSettings, Dim, RunRequest} from './satlabrpc_pb';
+import {
+  AdvancedSettings,
+  Dim,
+  PrefetchArtifactsRequest,
+  PrefetchArtifactsResponse,
+  RunRequest,
+} from './satlabrpc_pb';
 import {Injectable} from '@angular/core';
-import {from} from 'rxjs';
+import * as grpcWeb from 'grpc-web';
+import {from, Observable} from 'rxjs';
+
+export type PrefetchArtifactsParams = {
+  build?: string;
+  target?: string;
+  useSignedImage?: boolean;
+  useFastboot?: boolean;
+  testBuild?: string;
+  testTarget?: string;
+  testType?: string;
+  testplan?: string;
+  tagIncludes?: string[];
+  testNameIncludes?: string[];
+};
+
+export type PrefetchProgress = {
+  fileName: string;
+  stage: PrefetchArtifactsResponse.Stage;
+  percent: number;
+  bytesDone: number;
+  bytesTotal: number;
+  message: string;
+  artifactIndex: number;
+  artifactCount: number;
+};
 
 export type Suite = {
   kind: 'suite';
@@ -156,6 +187,61 @@ export class RunService {
         return resp.getLink();
       })
     );
+  }
+
+  /**
+   * prefetchArtifacts streams progress updates while the backend downloads
+   * the Desktop OS image and/or xTS suite into the local Satlab nginx cache.
+   */
+  public prefetchArtifacts(
+    params: PrefetchArtifactsParams
+  ): Observable<PrefetchProgress> {
+    return new Observable<PrefetchProgress>(subscriber => {
+      const req = new PrefetchArtifactsRequest()
+        .setBuild(params.build ?? '')
+        .setTarget(params.target ?? '')
+        .setUseSignedImage(params.useSignedImage ?? false)
+        .setUseFastboot(params.useFastboot ?? false)
+        .setTestBuild(params.testBuild ?? '')
+        .setTestTarget(params.testTarget ?? '')
+        .setTestType(params.testType ?? '')
+        .setTestplan(params.testplan ?? '')
+        .setTagIncludesList(params.tagIncludes ?? [])
+        .setTestNameIncludesList(params.testNameIncludes ?? []);
+
+      const stream = this.client.prefetchArtifacts(
+        req,
+        {}
+      ) as unknown as grpcWeb.ClientReadableStream<PrefetchArtifactsResponse>;
+
+      let finished = false;
+      stream.on('data', (resp: PrefetchArtifactsResponse) => {
+        subscriber.next({
+          fileName: resp.getFileName(),
+          stage: resp.getStage(),
+          percent: resp.getPercent(),
+          bytesDone: resp.getBytesDone(),
+          bytesTotal: resp.getBytesTotal(),
+          message: resp.getMessage(),
+          artifactIndex: resp.getArtifactIndex(),
+          artifactCount: resp.getArtifactCount(),
+        });
+      });
+      stream.on('error', (err: unknown) => {
+        finished = true;
+        subscriber.error(err);
+      });
+      stream.on('end', () => {
+        finished = true;
+        subscriber.complete();
+      });
+
+      return () => {
+        if (!finished) {
+          stream.cancel();
+        }
+      };
+    });
   }
 }
 

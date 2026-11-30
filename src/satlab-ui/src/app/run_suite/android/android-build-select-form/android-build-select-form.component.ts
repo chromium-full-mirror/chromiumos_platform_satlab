@@ -1,8 +1,9 @@
 import {SettingsComponent} from 'app/run_suite/common/settings/settings.component';
 import {IDut} from '../../../models/dut';
+import {AndroidRunStateService} from '../../../services/android-run-state.service';
 import {
+  PrefetchArtifactsParams,
   RunAndroidOSRequest,
-  RunService,
   Suite,
   Test,
 } from '../../../services/run.service';
@@ -26,6 +27,7 @@ import {
   getDefaultUseSignedImage,
   getDefaultUseTestRamdisk,
   getDefaultUseSatlabCache,
+  getDefaultPrefetch,
   getDefaultPrimaryAbiOnly,
   getShardingGroup,
   getTestplanShardingGroup,
@@ -39,14 +41,7 @@ import {
   ALTestingOptionsTestplan,
   STORAGE_TESTPLAN_NAME,
 } from 'app/models/run_suite_fields';
-import {NotificationService} from 'app/services/notification.service';
-import {
-  debounceTime,
-  distinctUntilChanged,
-  finalize,
-  of,
-  switchMap,
-} from 'rxjs';
+import {debounceTime, distinctUntilChanged, of, switchMap} from 'rxjs';
 import {CommonModule} from '@angular/common';
 import {LoadingComponent} from 'app/run_suite/common/loading/loading.component';
 import {LoadingButtonComponent} from 'app/common/loading-button/loading-button.component';
@@ -67,8 +62,7 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {ALProvisionOptions} from 'app/models/run_suite_fields';
 import {Testplan} from 'app/models/run';
-import {wrapperLoading, resetSignals} from 'app/utils/operators';
-import {startWithTap} from 'app/utils/rxjs_operator';
+import {resetSignals} from 'app/utils/operators';
 import {toIterator} from 'app/utils/iterator';
 
 @Component({
@@ -151,11 +145,9 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
       .collect();
   });
   // Loading variables.
-  protected isRunLoadingSignal = signal<{show: boolean; message: string}>({
-    show: false,
-    message: '',
-  });
-  protected isRunLoading$ = toObservable(this.isRunLoadingSignal);
+  private runState = inject(AndroidRunStateService);
+  protected isRunLoadingSignal = this.runState.loadingState;
+  protected isRunLoading$ = this.runState.loading$;
   protected isProvisionLoadingSignal = signal<boolean>(false);
   protected isTestFormLoadingSignal = computed(() => {
     return (
@@ -181,11 +173,6 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
 
   protected testOptionsLoading$ = toObservable(this.testOptionsLoadingSignal);
 
-  protected isLoading = signal<{show: boolean; message: string}>({
-    show: false,
-    message: '',
-  });
-  protected loading$ = toObservable(this.isLoading);
   protected forceShowDutLoading = computed(() => {
     const isProvisionLoading = this.isProvisionLoadingSignal();
     const isTestFormLoading = this.isTestFormLoadingSignal();
@@ -244,25 +231,45 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
   }
 
   // The default settings for the run suite/test.
-  protected settings = [
+  protected settings = this.withPrefetchCacheLock([
     getDefaultUseSignedImage(),
     getDefaultUseTestRamdisk(),
     getDefaultUseSatlabCache(),
+    getDefaultPrefetch(),
     getDefaultPrimaryAbiOnly(),
     getDefaultCTPTimeout(),
     getDefaultTrTimeout(),
     getShardingGroup(),
-  ];
-  protected testplanSettings = [
+  ]);
+  protected testplanSettings = this.withPrefetchCacheLock([
     getDefaultUseSignedImage(),
     getDefaultUseTestRamdisk(),
     getDefaultUseSatlabCache(),
+    getDefaultPrefetch(),
     getDefaultPrimaryAbiOnly(),
     getDefaultCTPTimeout(),
     getDefaultTrTimeout(),
     getTestplanShardingGroup(),
-  ];
+  ]);
   protected customSettings = signal<CustomSetting[]>([...this.settings]);
+  private useSatlabCacheBeforePrefetch = false;
+
+  private withPrefetchCacheLock(settings: CustomSetting[]): CustomSetting[] {
+    const isPrefetch =
+      (settings.find(s => s.key === 'prefetch') as CheckboxSetting)?.state
+        .value ?? false;
+    if (!isPrefetch) {
+      return settings;
+    }
+    return settings.map(s =>
+      s.key === 'useSatlabCache'
+        ? {
+            ...(s as CheckboxSetting),
+            state: {value: true, disabled: true},
+          }
+        : s
+    );
+  }
 
   private refs: EffectRef[] = [];
   private destroyRef = inject(DestroyRef);
@@ -356,10 +363,7 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
     return !!testplan.planName;
   });
 
-  constructor(
-    private runService: RunService,
-    private notification: NotificationService
-  ) {
+  constructor() {
     // An observable that updates the CTP timeout and TR timeout based on the testplan.
     toObservable(this.testplan)
       .pipe(
@@ -407,7 +411,6 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
         mode: source.mode,
         buildValues: source.buildValues,
       } as ALTestingBasicFields);
-      this.setSatlabCacheState(true);
     } else {
       this.basicFieldsSignal.set({
         mode: source.mode,
@@ -417,7 +420,6 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
         suite: source.suite,
         testModules: this.selectedDriveTestModulesSignal(),
       });
-      this.setSatlabCacheState(false);
     }
   }
 
@@ -494,6 +496,9 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
           s => s.key === 'useSatlabCache'
         ) as CheckboxSetting
       )?.state.value ?? false;
+    const currentPrefetch =
+      (this.customSettings().find(s => s.key === 'prefetch') as CheckboxSetting)
+        ?.state.value ?? false;
     const currentPrimaryAbiOnly =
       (
         this.customSettings().find(
@@ -505,13 +510,13 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
     signedImageSetting.state.value = currentUseSignedImage;
     const testRamdiskSetting = getDefaultUseTestRamdisk();
     testRamdiskSetting.state.value = currentUseTestRamdisk;
-    const isGoogleDrive =
-      tab !== 'testplan' && this.basicFieldsSignal().mode === 'GOOGLE_DRIVE';
     const satlabCacheSetting = getDefaultUseSatlabCache();
-    satlabCacheSetting.state.value = isGoogleDrive
-      ? false
+    satlabCacheSetting.state.value = currentPrefetch
+      ? true
       : currentUseSatlabCache;
-    satlabCacheSetting.state.disabled = isGoogleDrive;
+    satlabCacheSetting.state.disabled = currentPrefetch;
+    const prefetchSetting = getDefaultPrefetch();
+    prefetchSetting.state.value = currentPrefetch;
     const primaryAbiOnlySetting = getDefaultPrimaryAbiOnly();
     primaryAbiOnlySetting.state.value = currentPrimaryAbiOnly;
 
@@ -522,6 +527,7 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
         if (s.key === 'useSignedImage') return signedImageSetting;
         if (s.key === 'useTestRamdisk') return testRamdiskSetting;
         if (s.key === 'useSatlabCache') return satlabCacheSetting;
+        if (s.key === 'prefetch') return prefetchSetting;
         if (s.key === 'primaryAbiOnly') return primaryAbiOnlySetting;
         return s;
       })
@@ -569,7 +575,46 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
   });
 
   protected onCustomSettingsChanged(value: CustomSetting[]) {
-    this.customSettings.set([...value]);
+    const prevSettings = this.customSettings();
+    const wasPrefetch =
+      (prevSettings.find(s => s.key === 'prefetch') as CheckboxSetting)?.state
+        .value ?? false;
+    const isPrefetch =
+      (value.find(s => s.key === 'prefetch') as CheckboxSetting)?.state.value ??
+      false;
+
+    if (!wasPrefetch && isPrefetch) {
+      this.useSatlabCacheBeforePrefetch =
+        (prevSettings.find(s => s.key === 'useSatlabCache') as CheckboxSetting)
+          ?.state.value ?? false;
+    }
+
+    const updated = value.map(s => {
+      if (s.key === 'useSatlabCache') {
+        const checkbox = s as CheckboxSetting;
+        if (isPrefetch) {
+          return {
+            ...checkbox,
+            state: {
+              value: true,
+              disabled: true,
+            },
+          };
+        }
+        if (wasPrefetch) {
+          return {
+            ...checkbox,
+            state: {
+              value: this.useSatlabCacheBeforePrefetch,
+              disabled: false,
+            },
+          };
+        }
+      }
+      return s;
+    });
+
+    this.customSettings.set(updated);
   }
 
   protected onRunClicked() {
@@ -650,10 +695,14 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
     const useTestRamdisk =
       (settings.find(s => s.key === 'useTestRamdisk') as CheckboxSetting)?.state
         .value ?? false;
-    const useSatlabCache = isSelectAndroidBuild
-      ? (settings.find(s => s.key === 'useSatlabCache') as CheckboxSetting)
-          ?.state.value ?? false
-      : false;
+    const prefetch =
+      (settings.find(s => s.key === 'prefetch') as CheckboxSetting)?.state
+        .value ?? false;
+    const useSatlabCache =
+      prefetch ||
+      ((settings.find(s => s.key === 'useSatlabCache') as CheckboxSetting)
+        ?.state.value ??
+        false);
     const primaryAbiOnly =
       (settings.find(s => s.key === 'primaryAbiOnly') as CheckboxSetting)?.state
         .value ?? true;
@@ -714,36 +763,26 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
       },
     };
 
-    wrapperLoading(
-      this.runService.run(req),
-      this.isLoading,
-      `Running ${tab}...`
-    )
-      .pipe(
-        startWithTap(() =>
-          this.isRunLoadingSignal.set({
-            show: true,
-            message: `Running ${tab}...`,
-          })
-        ),
-        finalize(() => this.isRunLoadingSignal.set({show: false, message: ''}))
-      )
-      .subscribe({
-        next: buildLink => {
-          this.notification.info(
-            [
-              `Triggering ${this.tabSignal()} succeed! Link:`,
-              {type: 'url', url: buildLink},
-            ],
-            {dismiss: false}
-          );
-        },
-        error: e => {
-          this.notification.error(`Trigger job failed: ${e}`, {
-            dismiss: false,
-          });
-        },
-      });
+    const prefetchReq: PrefetchArtifactsParams = {
+      build: isSkipProvisioning ? '' : provision.value.build,
+      target: isSkipProvisioning ? '' : provision.value.target,
+      useSignedImage: useSignedImage,
+      testBuild: testBuild,
+      testTarget: isSelectAndroidBuild ? testTarget : '',
+      testplan: tab === 'testplan' ? testplan : '',
+      tagIncludes: tagIncludes,
+      testNameIncludes: testIncludes,
+    };
+
+    this.runState.startRun({
+      tab,
+      runRequest: req,
+      prefetchRequest: prefetch ? prefetchReq : undefined,
+    });
+  }
+
+  protected onCancelRunClicked() {
+    this.runState.cancel();
   }
 
   // Updating configs if required.
@@ -754,24 +793,6 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
           return {...s, state: {...s.state, value: ctpTimeout}};
         } else if (s.key === 'trTimeout') {
           return {...s, state: {...s.state, value: trTimeout}};
-        }
-        return s;
-      })
-    );
-  }
-
-  private setSatlabCacheState(active: boolean) {
-    this.customSettings.update(settings =>
-      settings.map(s => {
-        if (s.key === 'useSatlabCache') {
-          const checkbox = s as CheckboxSetting;
-          return {
-            ...checkbox,
-            state: {
-              value: active ? checkbox.state.value : false,
-              disabled: !active,
-            },
-          };
         }
         return s;
       })

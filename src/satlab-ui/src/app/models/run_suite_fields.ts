@@ -57,6 +57,7 @@ export type BooleanKeys =
   | 'useSignedImage'
   | 'useTestRamdisk'
   | 'useSatlabCache'
+  | 'prefetch'
   | 'primaryAbiOnly';
 
 export type ICustomSettings = {
@@ -200,7 +201,19 @@ export const getDefaultUseSatlabCache = () =>
       value: false,
       disabled: false,
     },
-    description: 'Use satlab cache for AB downloads',
+    description: 'Use satlab cache for AB and Google Drive downloads',
+  });
+
+export const getDefaultPrefetch = () =>
+  createCheckbox({
+    key: 'prefetch',
+    label: 'Prefetch artifacts',
+    state: {
+      value: true,
+      disabled: false,
+    },
+    description:
+      'Download OS image and xTS suite into Satlab cache before scheduling the run (enables Use satlab cache)',
   });
 
 export const getDefaultPrimaryAbiOnly = () =>

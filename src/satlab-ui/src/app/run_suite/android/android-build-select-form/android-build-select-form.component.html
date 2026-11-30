@@ -27,7 +27,11 @@
 <div
   class="relative w-full lg:max-w-3xl mx-auto my-[4em] px-6 pt-0 pb-6 border box-shadow rounded gap-4 flex flex-col"
 >
-  <app-loading #runLoading [loading$]="isRunLoading$"></app-loading>
+  <app-loading
+    #runLoading
+    [loading$]="isRunLoading$"
+    (cancelled)="onCancelRunClicked()"
+  ></app-loading>
   <app-show-dut
     [model]="modelSignal()"
     [isParentLoading]="forceShowDutLoading()"
