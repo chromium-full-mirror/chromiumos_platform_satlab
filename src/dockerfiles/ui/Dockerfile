@@ -38,6 +38,8 @@ RUN ng build --output-path=dist --output-hashing=all --configuration=production
 # base image
 FROM ${BASE_REGISTRY_URI}/nginx:alpine
 
+RUN apk upgrade --no-cache
+
 ARG UID=246
 
 RUN addgroup --gid $UID moblab && adduser --ingroup moblab --uid $UID \
