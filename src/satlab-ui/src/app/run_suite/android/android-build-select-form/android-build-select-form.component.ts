@@ -423,6 +423,7 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
         buildValues: source.buildValues,
       } as ALTestingBasicFields);
     } else {
+      this.pinnedSuiteSignal.set('');
       this.basicFieldsSignal.set({
         mode: source.mode,
         zipFileId: source.zipFileId,
@@ -463,8 +464,6 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
   protected onSuiteLoadingChanged(value: {show: boolean; message: string}) {
     this.suiteLoadingSignal.set(value);
   }
-
-  protected onSuiteErrorChanged(value: string) {}
 
   protected onTabChanged(tab: 'suite' | 'test' | 'testplan') {
     const curTab = this.tabSignal();
@@ -706,7 +705,7 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
       testBuild = googleDriveTestValues.zipFileId;
     }
     const s = (testSelectionValues as ALTestingOptionsSuiteTest)?.suite;
-    suite = s !== '' ? `suite:${s}` : '';
+    suite = s ? `suite:${s}` : '';
     testModules =
       (testSelectionValues as ALTestingOptionsSuiteTest)?.testModules ?? [];
     testplan =
@@ -784,6 +783,9 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
         kind: 'testplan',
         name: testplan,
       };
+      if (isSelectAndroidBuild && this.pinnedSuiteSignal()) {
+        tagIncludes = [...tagIncludes, `suite:${this.pinnedSuiteSignal()}`];
+      }
     }
 
     const req: RunAndroidOSRequest = {
