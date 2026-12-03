@@ -137,7 +137,7 @@ COPY --chmod=755 dockerfiles/satlab_remote_access/tools/host_command.py \
 # Set up CIPD and run CIPD ensure.
 WORKDIR /
 RUN /bin/mkdir -p /cipd && /bin/chmod a+x /cipd && /bin/chmod a+r /cipd
-RUN # increment this number to bypass the cache: 4
+RUN # increment this number to bypass the cache: 5
 RUN /usr/bin/git -C /root clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
 COPY dockerfiles/satlab_remote_access/cipd/spec /cipd/spec
 RUN /root/depot_tools/cipd ensure -ensure-file /cipd/spec -root /cipd -ensure-file-output /cipd/cipd_package_info.txt && \
