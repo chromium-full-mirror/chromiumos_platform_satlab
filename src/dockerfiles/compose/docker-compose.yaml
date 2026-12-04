@@ -353,6 +353,8 @@ services:
     volumes:
       - /dev:/dev
       - satlab_keys:/creds/service_accounts:rw
+    tmpfs:
+      - /run/satlab-secrets:rw,noexec,nosuid,nodev,size=1m,mode=0700
     devices:
       - /dev/fuse:/dev/fuse
     networks:
@@ -456,6 +458,8 @@ services:
       - ate_tmp:/tmp/cloud-ate-shared:rw
       - tf_res:/tradefed:rw
       - satlab_keys:/creds/service_accounts:rw
+    tmpfs:
+      - /run/satlab-secrets:rw,noexec,nosuid,nodev,size=1m,mode=0700
     depends_on:
       - ate-labserver
   ###########################################################################labservice
