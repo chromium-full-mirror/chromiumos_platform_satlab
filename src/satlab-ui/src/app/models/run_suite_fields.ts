@@ -44,7 +44,13 @@ export const defaultQualificationsFields: IQualificationsFields = {
   isIncrementalRun: false,
 };
 
-export type NumberKeys = 'maxInShard' | 'ctpTimeout' | 'trTimeout' | 'nShards';
+export type NumberKeys =
+  | 'maxInShard'
+  | 'ctpTimeout'
+  | 'trTimeout'
+  | 'nShards'
+  | 'maxRetries';
+export type StringKeys = 'retryFailureType';
 export type BooleanKeys =
   | 'cft'
   | 'trv2'
@@ -63,8 +69,95 @@ export type BooleanKeys =
 export type ICustomSettings = {
   [K in NumberKeys]?: number;
 } & {
+  [K in StringKeys]?: string;
+} & {
   [K in BooleanKeys]?: boolean;
 };
+
+export const MAX_RETRIES_LIMIT = 3;
+
+export type RetryFailureTypeOption = 'all' | 'provision' | 'infra' | 'test';
+
+export const RETRY_FAILURE_TYPE_OPTIONS: {
+  value: RetryFailureTypeOption;
+  label: string;
+}[] = [
+  {value: 'all', label: 'All'},
+  {value: 'provision', label: 'Provision'},
+  {value: 'infra', label: 'Infra'},
+  {value: 'test', label: 'Test'},
+];
+
+export const MAX_RETRIES_DESCRIPTION =
+  'Maximum number of times CTP retries a failed test run, 0-3 (CTPv2 currently caps retries at 1)';
+
+export const RETRY_FAILURE_TYPE_DESCRIPTION =
+  "Failure types that CTP retries. Leave unchecked to keep the test plan's value (or retry all if unset). Selecting options replaces the test plan's value. Requires Max retries > 0.";
+
+export function isValidMaxRetries(value: number | null | undefined): boolean {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return true;
+  }
+  return Number.isInteger(value) && value >= 0 && value <= MAX_RETRIES_LIMIT;
+}
+
+export function normalizeMaxRetries(value: number | null | undefined): number {
+  if (
+    value === null ||
+    value === undefined ||
+    Number.isNaN(value) ||
+    !Number.isInteger(value) ||
+    value <= 0 ||
+    value > MAX_RETRIES_LIMIT
+  ) {
+    return 0;
+  }
+  return value;
+}
+
+export function toggleRetryFailureType(
+  current: RetryFailureTypeOption[],
+  option: RetryFailureTypeOption,
+  checked: boolean
+): RetryFailureTypeOption[] {
+  if (!checked) {
+    return current.filter(v => v !== option);
+  }
+  if (option === 'all') {
+    return ['all'];
+  }
+  const withoutAll = current.filter(v => v !== 'all' && v !== option);
+  return [...withoutAll, option];
+}
+
+export function parseRetryFailureType(
+  value: string | undefined
+): RetryFailureTypeOption[] {
+  if (!value) {
+    return [];
+  }
+  const allowed = new Set<string>(RETRY_FAILURE_TYPE_OPTIONS.map(o => o.value));
+  const result: RetryFailureTypeOption[] = [];
+  for (const part of value.split(',')) {
+    const normalized = part.trim().toLowerCase();
+    if (
+      allowed.has(normalized) &&
+      !result.includes(normalized as RetryFailureTypeOption)
+    ) {
+      result.push(normalized as RetryFailureTypeOption);
+    }
+  }
+  return result.includes('all') ? ['all'] : result;
+}
+
+export function formatRetryFailureType(
+  values: RetryFailureTypeOption[] | undefined
+): string {
+  if (!values || values.length === 0) {
+    return '';
+  }
+  return values.includes('all') ? 'all' : values.join(',');
+}
 
 export type OS = 'chromeos' | 'android';
 
@@ -102,9 +195,19 @@ export const defaultProvisionFields: ProvisionFields = {
   targetType: '',
 };
 
-export type SettingKey = NumberKeys | BooleanKeys | 'shardingMode' | 'default';
+export type SettingKey =
+  | NumberKeys
+  | StringKeys
+  | BooleanKeys
+  | 'shardingMode'
+  | 'default';
 
-export type SettingFormat = 'inputBox' | 'singleChoice' | 'checkbox' | 'none';
+export type SettingFormat =
+  | 'inputBox'
+  | 'singleChoice'
+  | 'checkbox'
+  | 'multiCheckbox'
+  | 'none';
 
 interface BaseSetting {
   key: SettingKey;
@@ -116,6 +219,9 @@ interface BaseSetting {
 export interface InputBoxSetting extends BaseSetting {
   key: NumberKeys;
   format: 'inputBox';
+  min?: number;
+  max?: number;
+  step?: number;
   state: {
     value: number | null;
     disabled: boolean;
@@ -151,11 +257,28 @@ export interface CheckboxSetting extends BaseSetting {
   description?: string;
 }
 
+export interface MultiCheckboxOption {
+  value: string;
+  label: string;
+}
+
+export interface MultiCheckboxSetting extends BaseSetting {
+  key: StringKeys;
+  format: 'multiCheckbox';
+  options: MultiCheckboxOption[];
+  state: {
+    value: string[];
+    disabled: boolean;
+  };
+  description?: string;
+}
+
 export type CustomSetting =
   | InputBoxSetting
   | DefaultSetting
   | SingleChoiceSetting
-  | CheckboxSetting;
+  | CheckboxSetting
+  | MultiCheckboxSetting;
 
 type InputBoxConfig = Omit<InputBoxSetting, 'format'>;
 
@@ -249,6 +372,33 @@ export const getDefaultTrTimeout = () =>
     validator: positiveIntegerValidator,
   });
 
+export const getDefaultMaxRetries = () =>
+  createInputBox({
+    key: 'maxRetries',
+    label: 'Max retries',
+    min: 0,
+    max: MAX_RETRIES_LIMIT,
+    step: 1,
+    state: {
+      value: 0,
+      disabled: false,
+    },
+    description: MAX_RETRIES_DESCRIPTION,
+    validator: integerRangeValidator(0, MAX_RETRIES_LIMIT),
+  });
+
+export const getDefaultRetryFailureType = (): MultiCheckboxSetting => ({
+  key: 'retryFailureType',
+  label: 'Retry failure type',
+  format: 'multiCheckbox',
+  options: RETRY_FAILURE_TYPE_OPTIONS,
+  state: {
+    value: [],
+    disabled: true,
+  },
+  description: RETRY_FAILURE_TYPE_DESCRIPTION,
+});
+
 export const getDefaultMaxInShards = () =>
   createInputBox({
     key: 'maxInShard',
@@ -328,6 +478,18 @@ export const minMaxValidator = (min: number, max: number) => {
   return (value: number): string => {
     if (value < min || value > max) {
       return `Value must be between ${min} and ${max}.`;
+    }
+    return '';
+  };
+};
+
+export const integerRangeValidator = (min: number, max: number) => {
+  return (value: number | null): string => {
+    if (value === null) {
+      return '';
+    }
+    if (!Number.isInteger(value) || value < min || value > max) {
+      return `Value must be an integer between ${min} and ${max}.`;
     }
     return '';
   };

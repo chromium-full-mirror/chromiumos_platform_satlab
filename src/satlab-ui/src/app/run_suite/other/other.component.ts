@@ -15,6 +15,8 @@ import {
   defaultBuildSelectFields,
   IBuildSelectFields,
   ICustomSettings,
+  isValidMaxRetries,
+  normalizeMaxRetries,
 } from '../../models/run_suite_fields';
 import {ISimpleDUT} from 'app/models/dut';
 import {FormControl} from '@angular/forms';
@@ -46,6 +48,8 @@ export class OtherComponent implements OnInit {
     cft: true,
     trv2: false,
     uploadToCpcon: false,
+    maxRetries: 0,
+    retryFailureType: '',
   };
   protected tagIncludes = new FormControl('');
   protected tagExcludes = new FormControl('');
@@ -90,6 +94,7 @@ export class OtherComponent implements OnInit {
   // onAdvanceSettingsChanged handles the advanced settings changes
   protected onAdvancedSettingsChanged(newValue: ICustomSettings) {
     this.customSettings = newValue;
+    this.canRun();
   }
 
   protected onRunSuiteClick() {
@@ -113,6 +118,11 @@ export class OtherComponent implements OnInit {
     const trv2 = this.customSettings.trv2 && !customBuild;
     const uploadToCpcon =
       this.customSettings.trv2 && this.customSettings.uploadToCpcon;
+    const maxRetries = customBuild
+      ? 0
+      : normalizeMaxRetries(this.customSettings.maxRetries);
+    const retryFailureType =
+      maxRetries > 0 ? this.customSettings.retryFailureType ?? '' : '';
 
     const tagIncludes = this.customSettings.extraTestFilter
       ? this.toTagList(this.tagIncludes.value)
@@ -136,6 +146,8 @@ export class OtherComponent implements OnInit {
           trv2: trv2,
           uploadToCpcon: uploadToCpcon,
           servoRequired: false,
+          maxRetries: maxRetries,
+          retryFailureType: retryFailureType,
         },
         tagIncludes: tagIncludes,
         tagExcludes: tagExcludes,
@@ -181,8 +193,11 @@ export class OtherComponent implements OnInit {
   private validate() {
     const isFieldsValid = checkSelectFields(this.fields);
     const isSuiteValid = this.suite !== '';
+    const isRetriesValid =
+      this.settingsDisabled ||
+      isValidMaxRetries(this.customSettings.maxRetries);
 
-    return isFieldsValid && isSuiteValid;
+    return isFieldsValid && isSuiteValid && isRetriesValid;
   }
 
   private toTagList(tagInput: string): string[] {

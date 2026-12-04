@@ -9,13 +9,27 @@ import {
   SimpleChanges,
   ChangeDetectionStrategy,
 } from '@angular/core';
-import {ICustomSettings} from 'app/models/run_suite_fields';
+import {
+  formatRetryFailureType,
+  ICustomSettings,
+  isValidMaxRetries,
+  MAX_RETRIES_DESCRIPTION,
+  MAX_RETRIES_LIMIT,
+  normalizeMaxRetries,
+  parseRetryFailureType,
+  RETRY_FAILURE_TYPE_DESCRIPTION,
+  RETRY_FAILURE_TYPE_OPTIONS,
+  RetryFailureTypeOption,
+  toggleRetryFailureType,
+} from 'app/models/run_suite_fields';
 import {BehaviorSubject, map, Subscription} from 'rxjs';
 
 import {CommonModule} from '@angular/common';
+import {MatCheckboxModule} from '@angular/material/checkbox';
 import {MatExpansionModule} from '@angular/material/expansion';
 import {MatIconModule} from '@angular/material/icon';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
+import {MatTooltipModule} from '@angular/material/tooltip';
 import {SafeNumberPipe} from 'app/pipes/safe-number.pipe';
 
 @Component({
@@ -25,9 +39,11 @@ import {SafeNumberPipe} from 'app/pipes/safe-number.pipe';
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
     CommonModule,
+    MatCheckboxModule,
     MatExpansionModule,
     MatIconModule,
     MatSlideToggleModule,
+    MatTooltipModule,
     SafeNumberPipe,
   ],
 })
@@ -176,10 +192,71 @@ export class AdvancedSettingsComponent implements OnInit, OnChanges, OnDestroy {
     });
   }
 
+  protected readonly maxRetriesLimit = MAX_RETRIES_LIMIT;
+  protected readonly maxRetriesDescription = MAX_RETRIES_DESCRIPTION;
+  protected readonly retryFailureTypeDescription =
+    RETRY_FAILURE_TYPE_DESCRIPTION;
+  protected readonly retryFailureTypeOptions = RETRY_FAILURE_TYPE_OPTIONS;
+
   protected onSkipBootPrerequisiteChanged(newValue: boolean) {
     this._settings.next({
       ...this._settings.value,
       skipBootPrerequisite: newValue,
+    });
+  }
+
+  protected maxRetriesError(settings: ICustomSettings | null): string {
+    if (this.disabled || !settings) {
+      return '';
+    }
+    if (!isValidMaxRetries(settings.maxRetries)) {
+      return `Value must be an integer between 0 and ${MAX_RETRIES_LIMIT}.`;
+    }
+    return '';
+  }
+
+  protected isRetryFailureTypeDisabled(
+    settings: ICustomSettings | null
+  ): boolean {
+    if (this.disabled || !settings) {
+      return true;
+    }
+    return (
+      !isValidMaxRetries(settings.maxRetries) ||
+      normalizeMaxRetries(settings.maxRetries) <= 0
+    );
+  }
+
+  protected isRetryFailureTypeChecked(
+    settings: ICustomSettings | null,
+    option: RetryFailureTypeOption
+  ): boolean {
+    if (!settings) {
+      return false;
+    }
+    return parseRetryFailureType(settings.retryFailureType).includes(option);
+  }
+
+  protected onMaxRetriesChanged(e: Event) {
+    const raw = (e.target as HTMLInputElement).value.trim();
+    const value = raw === '' ? Number.NaN : Number(raw);
+    this._settings.next({
+      ...this._settings.value,
+      maxRetries: value,
+    });
+  }
+
+  protected onRetryFailureTypeChanged(
+    option: RetryFailureTypeOption,
+    checked: boolean
+  ) {
+    const current = parseRetryFailureType(
+      this._settings.value.retryFailureType
+    );
+    const next = toggleRetryFailureType(current, option, checked);
+    this._settings.next({
+      ...this._settings.value,
+      retryFailureType: formatRetryFailureType(next),
     });
   }
 }

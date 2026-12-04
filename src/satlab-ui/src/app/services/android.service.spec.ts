@@ -6,6 +6,8 @@ import {
   ListAndroidBranchesResponse,
   ListAndroidTargetsRequest,
   ListAndroidTargetsResponse,
+  RunSuiteRequest,
+  RunSuiteResponse,
   TestEffort,
 } from './satlabrpc_pb';
 import {TestBed} from '@angular/core/testing';
@@ -233,5 +235,62 @@ describe('AndroidService', () => {
     service.clearCache();
     await firstValueFrom(service.listTargets('arsp-main'));
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('forwards retry settings on runSuite and clears retryFailureType when maxRetries is 0 or out of range', async () => {
+    const captured: RunSuiteRequest[] = [];
+    spyOn(
+      (
+        service as unknown as {
+          client: {
+            runSuite: (req: RunSuiteRequest) => Promise<RunSuiteResponse>;
+          };
+        }
+      ).client,
+      'runSuite'
+    ).and.callFake((req: RunSuiteRequest) => {
+      captured.push(req);
+      return Promise.resolve(
+        new RunSuiteResponse().setBuildLink('https://link')
+      );
+    });
+
+    const base = {
+      buildTarget: 'brya',
+      model: 'redrix',
+      build: '15900000',
+      pool: 'pool1',
+      suite: 'cts',
+      targetType: 'userdebug',
+      testInclude: [],
+      testExclulde: [],
+      maxInShard: 0,
+    };
+
+    await firstValueFrom(service.runSuite(base));
+    expect(captured[0].getMaxRetries()).toBe(0);
+    expect(captured[0].getRetryFailureType()).toBe('');
+
+    await firstValueFrom(
+      service.runSuite({
+        ...base,
+        maxRetries: 2,
+        retryFailureType: 'provision,test',
+      })
+    );
+    expect(captured[1].getMaxRetries()).toBe(2);
+    expect(captured[1].getRetryFailureType()).toBe('provision,test');
+
+    await firstValueFrom(
+      service.runSuite({...base, maxRetries: 0, retryFailureType: 'infra'})
+    );
+    expect(captured[2].getMaxRetries()).toBe(0);
+    expect(captured[2].getRetryFailureType()).toBe('');
+
+    await firstValueFrom(
+      service.runSuite({...base, maxRetries: 4, retryFailureType: 'all'})
+    );
+    expect(captured[3].getMaxRetries()).toBe(0);
+    expect(captured[3].getRetryFailureType()).toBe('');
   });
 });

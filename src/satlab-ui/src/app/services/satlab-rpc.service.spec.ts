@@ -6,6 +6,10 @@ import {
   GetCloudConfigurationResponse,
   SetCloudConfigurationResponse,
   TaskBuildLinkResponse,
+  RunSuiteResponse,
+  RunTestResponse,
+  RunTestPlanResponse,
+  RunResponse,
 } from './satlabrpc_pb';
 
 describe('SatlabRpcService', () => {
@@ -20,6 +24,10 @@ describe('SatlabRpcService', () => {
       'getCloudConfiguration',
       'isAuth',
       'taskBuildLink',
+      'run',
+      'runSuite',
+      'runTest',
+      'runTestPlan',
     ]);
 
     TestBed.configureTestingModule({
@@ -142,6 +150,107 @@ describe('SatlabRpcService', () => {
         buildLink: 'https://ci.chromium.org/p/chromeos/builders/repair/b123',
         isReady: true,
       });
+    });
+  });
+
+  describe('retry settings forwarding', () => {
+    it('forwards retry settings on runSuite, runTest, runTestPlan, and run', async () => {
+      mockClient.runSuite.and.resolveTo(
+        new RunSuiteResponse().setBuildLink('https://suite')
+      );
+      mockClient.runTest.and.resolveTo(
+        new RunTestResponse().setBuildLink('https://test')
+      );
+      mockClient.runTestPlan.and.resolveTo(
+        new RunTestPlanResponse().setBuildLink('https://plan')
+      );
+      mockClient.run.and.resolveTo(
+        new RunResponse().setLink('https://run')
+      );
+
+      await service.runSuite({
+        model: 'm',
+        board: 'b',
+        milestone: '120',
+        build: '15000.0.0',
+        pool: 'p',
+        suite: 'audio',
+        tagIncludes: [],
+        tagExcludes: [],
+        testNameIncludes: [],
+        testNameExcludes: [],
+        customSettings: {
+          cft: true,
+          trv2: false,
+          uploadToCpcon: false,
+          maxRetries: 2,
+          retryFailureType: 'provision,infra',
+        },
+      });
+      const suiteReq = mockClient.runSuite.calls.mostRecent().args[0];
+      expect(suiteReq.getMaxRetries()).toBe(2);
+      expect(suiteReq.getRetryFailureType()).toBe('provision,infra');
+
+      await new Promise<void>(resolve => {
+        service
+          .runTest({
+            model: 'm',
+            board: 'b',
+            milestone: '120',
+            build: '15000.0.0',
+            pool: 'p',
+            tests: ['tast.example'],
+            customSettings: {
+              cft: true,
+              trv2: false,
+              uploadToCpcon: false,
+              maxRetries: 1,
+              retryFailureType: 'test',
+            },
+          })
+          .subscribe(() => resolve());
+      });
+      const testReq = mockClient.runTest.calls.mostRecent().args[0];
+      expect(testReq.getMaxRetries()).toBe(1);
+      expect(testReq.getRetryFailureType()).toBe('test');
+
+      await service.runTestPlan({
+        model: 'm',
+        board: 'b',
+        milestone: '120',
+        build: '15000.0.0',
+        pool: 'p',
+        plan: 'plan_a',
+        customSettings: {
+          cft: true,
+          trv2: false,
+          uploadToCpcon: false,
+          maxRetries: 0,
+          retryFailureType: 'infra',
+        },
+      });
+      const planReq = mockClient.runTestPlan.calls.mostRecent().args[0];
+      expect(planReq.getMaxRetries()).toBe(0);
+      expect(planReq.getRetryFailureType()).toBe('');
+
+      await service.run({
+        os: 'chromeos',
+        model: 'm',
+        board: 'b',
+        milestone: '120',
+        build: '15000.0.0',
+        pool: 'p',
+        run: {kind: 'suite', name: 'faft'},
+        tags: {},
+        advanceSettings: {
+          cft: true,
+          maxRetries: 3,
+          retryFailureType: 'all',
+        },
+      });
+      const runReq = mockClient.run.calls.mostRecent().args[0];
+      expect(runReq.getSettings().getMaxRetries()).toBe(3);
+      expect(runReq.getSettings().getRetryFailureType()).toBe('all');
     });
   });
 });

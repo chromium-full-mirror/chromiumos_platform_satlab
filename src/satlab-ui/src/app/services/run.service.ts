@@ -2,6 +2,7 @@ import {IDims} from '../models/dims';
 import {
   ICustomSettings,
   ALTestingBasicFields,
+  normalizeMaxRetries,
 } from '../models/run_suite_fields';
 import {getRPCHost} from '../utils/misc';
 import {SatlabRpcServiceClient} from './SatlabrpcServiceClientPb';
@@ -118,6 +119,11 @@ export class RunService {
     settings.setUseTestRamdisk(params.advanceSettings.useTestRamdisk ?? false);
     settings.setUseSatlabCache(params.advanceSettings.useSatlabCache ?? false);
     settings.setPrimaryAbiOnly(params.advanceSettings.primaryAbiOnly ?? true);
+    const maxRetries = normalizeMaxRetries(params.advanceSettings.maxRetries);
+    settings.setMaxRetries(maxRetries);
+    settings.setRetryFailureType(
+      maxRetries > 0 ? params.advanceSettings.retryFailureType ?? '' : ''
+    );
 
     const servoRequired =
       (params.advanceSettings?.servoRequired as boolean) ?? false;

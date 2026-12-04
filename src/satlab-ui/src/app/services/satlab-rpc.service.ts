@@ -23,6 +23,7 @@ import {
   ICustomSettings,
   IPVSFields,
   IQualificationsFields,
+  normalizeMaxRetries,
 } from '../models/run_suite_fields';
 import {toIterator} from '../utils/iterator';
 import {getRPCHost} from '../utils/misc';
@@ -225,6 +226,11 @@ export class SatlabRpcService {
     settings.setTrv2(params.advanceSettings.trv2 ?? false);
     settings.setUploadToCpcon(params.advanceSettings.uploadToCpcon ?? false);
     settings.setMaxInShard(params.advanceSettings.maxInShard ?? 0);
+    const maxRetries = normalizeMaxRetries(params.advanceSettings.maxRetries);
+    settings.setMaxRetries(maxRetries);
+    settings.setRetryFailureType(
+      maxRetries > 0 ? params.advanceSettings.retryFailureType ?? '' : ''
+    );
 
     const servoRequired =
       (params.advanceSettings?.servoRequired as boolean) ?? false;
@@ -288,6 +294,9 @@ export class SatlabRpcService {
   ) {
     const servoRequired =
       (params.customSettings?.servoRequired as boolean) || false;
+    const maxRetries = normalizeMaxRetries(params.customSettings?.maxRetries);
+    const retryFailureType =
+      maxRetries > 0 ? params.customSettings?.retryFailureType ?? '' : '';
 
     const req = new RunSuiteRequest()
       .setModel(params.model)
@@ -315,7 +324,9 @@ export class SatlabRpcService {
       )
       .setPrimaryAbiOnly(
         (params.customSettings?.primaryAbiOnly as boolean) ?? true
-      );
+      )
+      .setMaxRetries(maxRetries)
+      .setRetryFailureType(retryFailureType);
 
     const resp = await this.client.runSuite(req, {});
 
@@ -554,6 +565,9 @@ export class SatlabRpcService {
   ) {
     const servoRequired =
       (params.customSettings?.servoRequired as boolean) || false;
+    const maxRetries = normalizeMaxRetries(params.customSettings?.maxRetries);
+    const retryFailureType =
+      maxRetries > 0 ? params.customSettings?.retryFailureType ?? '' : '';
 
     const req = new RunTestRequest()
       .setModel(params.model)
@@ -565,7 +579,9 @@ export class SatlabRpcService {
       .setCft(params.customSettings.cft as boolean)
       .setTrv2(params.customSettings.trv2 as boolean)
       .setUploadToCpcon(params.customSettings.uploadToCpcon as boolean)
-      .setDimsList(this.toDims(servoRequired, params.dims));
+      .setDimsList(this.toDims(servoRequired, params.dims))
+      .setMaxRetries(maxRetries)
+      .setRetryFailureType(retryFailureType);
 
     if (params.test_args !== undefined) {
       req.setTestArgs(params.test_args);
@@ -623,6 +639,9 @@ export class SatlabRpcService {
   ) {
     const servoRequired =
       (params.customSettings?.servoRequired as boolean) || false;
+    const maxRetries = normalizeMaxRetries(params.customSettings?.maxRetries);
+    const retryFailureType =
+      maxRetries > 0 ? params.customSettings?.retryFailureType ?? '' : '';
 
     const req = new RunTestPlanRequest()
       .setModel(params.model)
@@ -634,7 +653,9 @@ export class SatlabRpcService {
       .setCft(params.customSettings.cft as boolean)
       .setTrv2(params.customSettings.trv2 as boolean)
       .setUploadToCpcon(params.customSettings.uploadToCpcon as boolean)
-      .setDimsList(this.toDims(servoRequired, params.dims));
+      .setDimsList(this.toDims(servoRequired, params.dims))
+      .setMaxRetries(maxRetries)
+      .setRetryFailureType(retryFailureType);
 
     const resp = await this.client.runTestPlan(req, {});
 
@@ -1438,6 +1459,10 @@ function __toAdvancedSettings(build: string, settings: ICustomSettings) {
   const uploadToCpcon =
     (settings.trv2 as boolean) && (settings.uploadToCpcon as boolean);
 
+  const maxRetries = isCustom ? 0 : normalizeMaxRetries(settings.maxRetries);
+  const retryFailureType =
+    maxRetries > 0 ? settings.retryFailureType ?? '' : '';
+
   return new AdvancedSettings()
     .setCft(cft)
     .setTrv2(trv2)
@@ -1445,7 +1470,9 @@ function __toAdvancedSettings(build: string, settings: ICustomSettings) {
     .setUseSignedImage(settings.useSignedImage ?? false)
     .setUseTestRamdisk(settings.useTestRamdisk ?? false)
     .setUseSatlabCache(settings.useSatlabCache ?? false)
-    .setPrimaryAbiOnly(settings.primaryAbiOnly ?? true);
+    .setPrimaryAbiOnly(settings.primaryAbiOnly ?? true)
+    .setMaxRetries(maxRetries)
+    .setRetryFailureType(retryFailureType);
 }
 
 function __toTestlabStatus(status: boolean) {

@@ -4,7 +4,12 @@ import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {Observable, of, Subject, throwError} from 'rxjs';
 import {LoadingButtonComponent} from 'app/common/loading-button/loading-button.component';
-import {CheckboxSetting, CustomSetting} from 'app/models/run_suite_fields';
+import {
+  CheckboxSetting,
+  CustomSetting,
+  InputBoxSetting,
+  MultiCheckboxSetting,
+} from 'app/models/run_suite_fields';
 import {LoadingComponent} from 'app/run_suite/common/loading/loading.component';
 import {SettingsComponent} from 'app/run_suite/common/settings/settings.component';
 import {NotificationService} from 'app/services/notification.service';
@@ -535,5 +540,158 @@ describe('AndroidBuildSelectFormComponent', () => {
       ],
       {dismiss: false}
     );
+  });
+
+  it('disables retryFailureType when maxRetries is 0, enables when > 0, preserves across tabs, and forwards to run', () => {
+    runServiceSpy.run.and.returnValue(of('https://ci.chromium.org/ui/b/999'));
+
+    const findInput = (key: string): InputBoxSetting =>
+      (component as unknown as {customSettings: () => CustomSetting[]})
+        .customSettings()
+        .find(s => s.key === key) as InputBoxSetting;
+    const findMulti = (key: string): MultiCheckboxSetting =>
+      (component as unknown as {customSettings: () => CustomSetting[]})
+        .customSettings()
+        .find(s => s.key === key) as MultiCheckboxSetting;
+
+    const updateSetting = (
+      updater: (s: CustomSetting) => CustomSetting
+    ) => {
+      const current = (
+        component as unknown as {customSettings: () => CustomSetting[]}
+      ).customSettings();
+      (
+        component as unknown as {
+          onCustomSettingsChanged: (v: CustomSetting[]) => void;
+        }
+      ).onCustomSettingsChanged(current.map(updater));
+    };
+
+    // Initially maxRetries = 0 and retryFailureType is disabled.
+    expect(findInput('maxRetries').state.value).toBe(0);
+    expect(findMulti('retryFailureType').state).toEqual({
+      value: [],
+      disabled: true,
+    });
+
+    // Setting maxRetries to 2 enables retryFailureType.
+    updateSetting(s =>
+      s.key === 'maxRetries' && s.format === 'inputBox'
+        ? {...s, state: {...s.state, value: 2}}
+        : s
+    );
+    expect(findMulti('retryFailureType').state.disabled).toBeFalse();
+
+    // Select failure types and verify tab switching preserves them.
+    updateSetting(s =>
+      s.key === 'retryFailureType' && s.format === 'multiCheckbox'
+        ? {...s, state: {...s.state, value: ['provision', 'infra']}}
+        : s
+    );
+    const comp = component as unknown as {
+      onTabChanged: (tab: 'suite' | 'test' | 'testplan') => void;
+      onDutRelatedValueChanged: (v: {[k: string]: string}) => void;
+      onProvisionFormChanged: (v: unknown) => void;
+      onSourceValuesChanged: (v: unknown) => void;
+      onSuiteValuesChanged: (v: {suite: string; testModules: string[]}) => void;
+      onRunClicked: () => void;
+    };
+    comp.onTabChanged('testplan');
+    expect(findInput('maxRetries').state.value).toBe(2);
+    expect(findMulti('retryFailureType').state).toEqual({
+      value: ['provision', 'infra'],
+      disabled: false,
+    });
+    comp.onTabChanged('suite');
+
+    // Run forwards maxRetries and retryFailureType.
+    setCheckbox('prefetch', false);
+    comp.onDutRelatedValueChanged({pool: 'p', board: 'brya', model: 'redrix'});
+    comp.onProvisionFormChanged({mode: 'SKIP'});
+    comp.onSourceValuesChanged({
+      mode: 'ANDROID_BUILD',
+      buildValues: {branch: 'tb', target: 'tt', build: '15901438'},
+    });
+    comp.onSuiteValuesChanged({suite: 'cts', testModules: []});
+    comp.onRunClicked();
+
+    let runArg = runServiceSpy.run.calls.mostRecent()
+      .args[0] as RunAndroidOSRequest;
+    expect(runArg.advanceSettings.maxRetries).toBe(2);
+    expect(runArg.advanceSettings.retryFailureType).toBe('provision,infra');
+
+    // Setting maxRetries back to 0 disables retryFailureType and sends empty retryFailureType.
+    updateSetting(s =>
+      s.key === 'maxRetries' && s.format === 'inputBox'
+        ? {...s, state: {...s.state, value: 0}}
+        : s
+    );
+    expect(findMulti('retryFailureType').state.disabled).toBeTrue();
+
+    comp.onRunClicked();
+    runArg = runServiceSpy.run.calls.mostRecent()
+      .args[0] as RunAndroidOSRequest;
+    expect(runArg.advanceSettings.maxRetries).toBe(0);
+    expect(runArg.advanceSettings.retryFailureType).toBe('');
+  });
+
+  it('captures maxRetries and retryFailureType through SettingsComponent DOM inputs and checkboxes', () => {
+    runServiceSpy.prefetchArtifacts.and.returnValue(
+      of() as Observable<PrefetchProgress>
+    );
+    runServiceSpy.run.and.returnValue(of('https://ci.chromium.org/ui/b/1000'));
+
+    const comp = component as unknown as {
+      onTabChanged: (tab: 'suite' | 'test' | 'testplan') => void;
+      onDutRelatedValueChanged: (v: {[k: string]: string}) => void;
+      onProvisionFormChanged: (v: unknown) => void;
+      onSourceValuesChanged: (v: unknown) => void;
+      onDriveTestModuleInputChanged: (s: string) => void;
+      onAddTestClicked: () => void;
+      onRunClicked: () => void;
+    };
+
+    comp.onTabChanged('test');
+    comp.onDutRelatedValueChanged({
+      pool: 'satlab-0wgtfqin20338367',
+      board: 'brya',
+      model: 'dochi',
+    });
+    comp.onProvisionFormChanged({mode: 'SKIP'});
+    comp.onSourceValuesChanged({
+      mode: 'GOOGLE_DRIVE',
+      suite: 'gts',
+      zipFileId: '1YEbpMVZ_0-YaKxhvtc5BddU8ct0e3f5H',
+    });
+    comp.onDriveTestModuleInputChanged('tradefed.gts.GtsAssistIntentTestCases');
+    comp.onAddTestClicked();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const maxRetriesInput = el.querySelector('#maxRetries') as HTMLInputElement;
+    expect(maxRetriesInput).not.toBeNull();
+    maxRetriesInput.value = '2';
+    maxRetriesInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const provCheckbox = el.querySelector(
+      '#retryFailureType-provision input[type="checkbox"]'
+    ) as HTMLInputElement;
+    const infraCheckbox = el.querySelector(
+      '#retryFailureType-infra input[type="checkbox"]'
+    ) as HTMLInputElement;
+    expect(provCheckbox).not.toBeNull();
+    expect(provCheckbox.disabled).toBeFalse();
+    provCheckbox.click();
+    fixture.detectChanges();
+    infraCheckbox.click();
+    fixture.detectChanges();
+
+    comp.onRunClicked();
+    expect(runServiceSpy.run).toHaveBeenCalledTimes(1);
+    const runArg = runServiceSpy.run.calls.mostRecent()
+      .args[0] as RunAndroidOSRequest;
+    expect(runArg.advanceSettings.maxRetries).toBe(2);
+    expect(runArg.advanceSettings.retryFailureType).toBe('provision,infra');
   });
 });

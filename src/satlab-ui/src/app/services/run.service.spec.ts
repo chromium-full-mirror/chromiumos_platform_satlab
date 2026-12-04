@@ -2,6 +2,8 @@ import {TestBed} from '@angular/core/testing';
 import {
   PrefetchArtifactsRequest,
   PrefetchArtifactsResponse,
+  RunRequest,
+  RunResponse,
 } from './satlabrpc_pb';
 import {PrefetchProgress, RunService} from './run.service';
 
@@ -122,5 +124,77 @@ describe('RunService', () => {
     sub.unsubscribe();
 
     expect(cancelSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards maxRetries and retryFailureType in run request and clears failure type when maxRetries is 0', async () => {
+    const captured: RunRequest[] = [];
+    (service as unknown as {client: unknown}).client = {
+      run: jasmine.createSpy('run').and.callFake((req: RunRequest) => {
+        captured.push(req);
+        return Promise.resolve(new RunResponse().setLink('https://link'));
+      }),
+    };
+
+    await new Promise<void>(resolve => {
+      service
+        .run({
+          os: 'android',
+          board: 'brya',
+          pool: 'pool1',
+          target: 'brya-userdebug',
+          build: '15900000',
+          testOptions: {
+            mode: 'ANDROID_BUILD',
+            buildValues: {
+              branch: 'git_cts',
+              target: 'desktop_test_suites_x86_64',
+              build: '15901438',
+            },
+          },
+          tags: {},
+          run: {kind: 'suite', name: 'suite:cts'},
+          advanceSettings: {
+            cft: true,
+            maxRetries: 2,
+            retryFailureType: 'provision,infra',
+          },
+        })
+        .subscribe(() => resolve());
+    });
+
+    expect(captured[0].getSettings()!.getMaxRetries()).toBe(2);
+    expect(captured[0].getSettings()!.getRetryFailureType()).toBe(
+      'provision,infra'
+    );
+
+    await new Promise<void>(resolve => {
+      service
+        .run({
+          os: 'android',
+          board: 'brya',
+          pool: 'pool1',
+          target: 'brya-userdebug',
+          build: '15900000',
+          testOptions: {
+            mode: 'ANDROID_BUILD',
+            buildValues: {
+              branch: 'git_cts',
+              target: 'desktop_test_suites_x86_64',
+              build: '15901438',
+            },
+          },
+          tags: {},
+          run: {kind: 'suite', name: 'suite:cts'},
+          advanceSettings: {
+            cft: true,
+            maxRetries: 0,
+            retryFailureType: 'infra',
+          },
+        })
+        .subscribe(() => resolve());
+    });
+
+    expect(captured[1].getSettings()!.getMaxRetries()).toBe(0);
+    expect(captured[1].getSettings()!.getRetryFailureType()).toBe('');
   });
 });

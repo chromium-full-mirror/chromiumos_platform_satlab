@@ -244,7 +244,7 @@ message Dim {
   string value = 2;
 }
 
-// NEXT_TAG = 22
+// NEXT_TAG = 24
 message RunSuiteRequest {
   string suite = 1;
   string build_target = 2;
@@ -270,6 +270,10 @@ message RunSuiteRequest {
   bool use_test_ramdisk = 19;
   bool use_satlab_cache = 20;
   optional bool primary_abi_only = 21;
+  // Max number of CTP retries for failed test runs (0-3).
+  int32 max_retries = 22;
+  // Comma-separated failure types that CTP retries: all, provision, infra, test.
+  string retry_failure_type = 23;
 }
 
 // NEXT_TAG = 2
@@ -410,7 +414,7 @@ message ListDutEventsResponse {
   repeated BotEvent events = 2;
 }
 
-// NEXT_TAG = 12
+// NEXT_TAG = 14
 message RunTestRequest {
   repeated string tests = 1;
   string test_args = 2;
@@ -426,6 +430,10 @@ message RunTestRequest {
   bool cft = 9;
   bool trv2 = 10;
   bool upload_to_cpcon = 11;
+  // Max number of CTP retries for failed test runs (0-3).
+  int32 max_retries = 12;
+  // Comma-separated failure types that CTP retries: all, provision, infra, test.
+  string retry_failure_type = 13;
 }
 // NEXT_TAG = 2
 message RunTestResponse {
@@ -575,7 +583,7 @@ message ListTestPlansResponse {
   repeated string names = 1;
 }
 
-// NEXT_TAG = 11
+// NEXT_TAG = 16
 message RunTestPlanRequest {
   // the name of the test plan in the bucket that a user wants to run
   string test_plan_name = 1;
@@ -591,6 +599,13 @@ message RunTestPlanRequest {
   bool cft = 8;
   bool trv2 = 9;
   bool upload_to_cpcon = 10;
+  bool android_desktop = 11;
+  string target_type = 12;
+  int64 max_shard = 13;
+  // Max number of CTP retries for failed test runs (0-3).
+  int32 max_retries = 14;
+  // Comma-separated failure types that CTP retries: all, provision, infra, test.
+  string retry_failure_type = 15;
 }
 
 // NEXT_TAG = 2
@@ -892,7 +907,7 @@ message SendMessageToCCDSessionRequest {
 // NEXT_TAG = 1
 message SendMessageToCCDSessionResponse {}
 
-// NEXT_TAG = 12
+// NEXT_TAG = 14
 message AdvancedSettings {
   bool cft = 1;
   bool trv2 = 2;
@@ -909,6 +924,10 @@ message AdvancedSettings {
   bool use_test_ramdisk = 9;
   bool use_satlab_cache = 10;
   optional bool primary_abi_only = 11;
+  // Max number of CTP retries for failed test runs (0-3).
+  int32 max_retries = 12;
+  // Comma-separated failure types that CTP retries: all, provision, infra, test.
+  string retry_failure_type = 13;
 }
 
 // NEXT_TAG = 9

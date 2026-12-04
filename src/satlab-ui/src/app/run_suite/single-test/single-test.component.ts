@@ -6,6 +6,8 @@ import {ISimpleDUT} from 'app/models/dut';
 import {
   ICustomSettings,
   defaultBuildSelectFields,
+  isValidMaxRetries,
+  normalizeMaxRetries,
 } from 'app/models/run_suite_fields';
 import {ITestCase} from 'app/models/testcase';
 import {NotificationService} from 'app/services/notification.service';
@@ -34,6 +36,8 @@ export class SingleTestComponent {
     cft: true,
     trv2: false,
     uploadToCpcon: false,
+    maxRetries: 0,
+    retryFailureType: '',
   };
 
   private fields: IBuildSelectFields = defaultBuildSelectFields;
@@ -52,6 +56,7 @@ export class SingleTestComponent {
   // onAdvanceSettingsChanged handles the advanced settings changes
   protected onAdvancedSettingsChanged(newValue: ICustomSettings) {
     this.customSettings = newValue;
+    this.canRun();
   }
 
   protected async onRunTestClick() {
@@ -65,6 +70,11 @@ export class SingleTestComponent {
     const trv2 = this.customSettings.trv2 && !customBuild;
     const uploadToCpcon =
       this.customSettings.trv2 && this.customSettings.uploadToCpcon;
+    const maxRetries = customBuild
+      ? 0
+      : normalizeMaxRetries(this.customSettings.maxRetries);
+    const retryFailureType =
+      maxRetries > 0 ? this.customSettings.retryFailureType ?? '' : '';
 
     this.testCases.map(test => {
       this.service
@@ -75,6 +85,8 @@ export class SingleTestComponent {
             trv2: trv2,
             uploadToCpcon: uploadToCpcon,
             servoRequired: false,
+            maxRetries: maxRetries,
+            retryFailureType: retryFailureType,
           },
           tests: [test.name],
         })
@@ -129,7 +141,10 @@ export class SingleTestComponent {
     const isFieldsValid = checkSelectFields(this.fields);
 
     const isTestValid = this.testCases.length > 0;
+    const isRetriesValid =
+      this.settingsDisabled ||
+      isValidMaxRetries(this.customSettings.maxRetries);
 
-    return isFieldsValid && isTestValid;
+    return isFieldsValid && isTestValid && isRetriesValid;
   }
 }

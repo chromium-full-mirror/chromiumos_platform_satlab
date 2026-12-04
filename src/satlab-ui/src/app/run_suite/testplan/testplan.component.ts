@@ -11,6 +11,8 @@ import {
   defaultBuildSelectFields,
   IBuildSelectFields,
   ICustomSettings,
+  isValidMaxRetries,
+  normalizeMaxRetries,
 } from '../../models/run_suite_fields';
 import {AutocompleteSelectorComponent} from '../common/autocomplete-selector/autocomplete-selector.component';
 @Component({
@@ -35,6 +37,8 @@ export class TestplanComponent {
     cft: true,
     trv2: false,
     uploadToCpcon: false,
+    maxRetries: 0,
+    retryFailureType: '',
   };
 
   constructor(
@@ -51,6 +55,7 @@ export class TestplanComponent {
   // onAdvanceSettingsChanged handles the advanced settings changes.
   protected onAdvancedSettingsChanged(newValue: ICustomSettings) {
     this.customSettings = newValue;
+    this.canRun();
   }
 
   protected listTestPlans() {
@@ -105,6 +110,11 @@ export class TestplanComponent {
     const trv2 = this.customSettings.trv2 && !customBuild;
     const uploadToCpcon =
       this.customSettings.trv2 && this.customSettings.uploadToCpcon;
+    const maxRetries = customBuild
+      ? 0
+      : normalizeMaxRetries(this.customSettings.maxRetries);
+    const retryFailureType =
+      maxRetries > 0 ? this.customSettings.retryFailureType ?? '' : '';
 
     from(this.selectedTestPlan)
       .pipe(
@@ -123,6 +133,8 @@ export class TestplanComponent {
                 trv2: trv2,
                 uploadToCpcon: uploadToCpcon,
                 servoRequired: false,
+                maxRetries: maxRetries,
+                retryFailureType: retryFailureType,
               },
             })
           ).pipe(
@@ -187,6 +199,9 @@ export class TestplanComponent {
   private validate() {
     const isFieldsValid = checkSelectFields(this.fields);
     const isTestPlanValid = this.selectedTestPlan.length > 0;
-    return isFieldsValid && isTestPlanValid;
+    const isRetriesValid =
+      this.settingsDisabled ||
+      isValidMaxRetries(this.customSettings.maxRetries);
+    return isFieldsValid && isTestPlanValid && isRetriesValid;
   }
 }

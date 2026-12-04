@@ -22,13 +22,20 @@
             *ngIf="setting.format === 'inputBox'"
           >
             <ng-container>
-              <label for="{{ setting.key }}" class="text-blue-500 text-md">{{
-                setting.label
-              }}</label>
+              <label
+                for="{{ setting.key }}"
+                class="text-blue-500 text-md w-fit"
+                [matTooltip]="setting.description || ''"
+                matTooltipPosition="below"
+                >{{ setting.label }}</label
+              >
               <input
                 id="{{ setting.key }}"
                 type="number"
                 placeholder="N/A"
+                [attr.min]="setting.min ?? null"
+                [attr.max]="setting.max ?? null"
+                [attr.step]="setting.step ?? null"
                 [value]="setting.state.value"
                 class="w-full outline-none h-12 border-b border-b-gray-600 focus:border-b-blue-500 bg-transparent disabled:text-gray-300"
                 [class.text-gray-300]="setting.state.disabled"
@@ -121,6 +128,36 @@
             >
               {{ setting.label }}
             </mat-checkbox>
+          </div>
+          <div
+            class="flex flex-col gap-2 mt-2"
+            *ngIf="setting.format === 'multiCheckbox'"
+          >
+            <label
+              class="text-blue-500 text-md w-fit"
+              [class.text-gray-300]="setting.state.disabled"
+              [matTooltip]="setting.description || ''"
+              matTooltipPosition="below"
+              >{{ setting.label }}</label
+            >
+            <div class="flex flex-row flex-wrap gap-4">
+              <mat-checkbox
+                *ngFor="let opt of setting.options"
+                id="{{ setting.key }}-{{ opt.value }}"
+                [checked]="setting.state.value.includes(opt.value)"
+                [disabled]="setting.state.disabled"
+                (change)="
+                  onMultiCheckboxSettingsChanged(
+                    setting.key,
+                    opt.value,
+                    $event.checked
+                  )
+                "
+                color="primary"
+              >
+                {{ opt.label }}
+              </mat-checkbox>
+            </div>
           </div>
         </ng-container>
       </div>

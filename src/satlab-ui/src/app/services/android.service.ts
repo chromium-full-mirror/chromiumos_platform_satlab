@@ -23,7 +23,7 @@ import {
 } from './satlabrpc_pb';
 import {Injectable} from '@angular/core';
 import {PROVISION_JOB_NAME} from 'app/constants';
-import {IDims} from 'app/models/run_suite_fields';
+import {IDims, normalizeMaxRetries} from 'app/models/run_suite_fields';
 import {getRPCHost} from 'app/utils/misc';
 import {
   catchError,
@@ -325,7 +325,13 @@ export class AndroidService {
     useTestRamdisk?: boolean;
     useSatlabCache?: boolean;
     primaryAbiOnly?: boolean;
+    maxRetries?: number;
+    retryFailureType?: string;
   }) {
+    const maxRetries = normalizeMaxRetries(params.maxRetries);
+    const retryFailureType =
+      maxRetries > 0 ? params.retryFailureType ?? '' : '';
+
     const req = new RunSuiteRequest()
       .setAndroidDesktop(true)
       .setBuildTarget(params.buildTarget)
@@ -342,7 +348,9 @@ export class AndroidService {
       .setUseSignedImage(params.useSignedImage ?? false)
       .setUseTestRamdisk(params.useTestRamdisk ?? false)
       .setUseSatlabCache(params.useSatlabCache ?? false)
-      .setPrimaryAbiOnly(params.primaryAbiOnly ?? true);
+      .setPrimaryAbiOnly(params.primaryAbiOnly ?? true)
+      .setMaxRetries(maxRetries)
+      .setRetryFailureType(retryFailureType);
 
     return from(
       this.client.runSuite(req, {}).then(resp => {

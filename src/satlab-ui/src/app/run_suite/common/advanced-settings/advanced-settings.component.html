@@ -106,6 +106,64 @@
     </mat-slide-toggle>
   </div>
 </div>
+
+        <div
+          *ngIf="customSettings.hasOwnProperty('maxRetries')"
+          class="flex flex-col gap-1"
+        >
+          <label
+            for="maxRetries"
+            class="text-blue-500 text-md w-fit"
+            [class.text-gray-300]="disabled"
+            [matTooltip]="maxRetriesDescription"
+            matTooltipPosition="below"
+            >Max retries</label
+          >
+          <input
+            type="number"
+            min="0"
+            [attr.max]="maxRetriesLimit"
+            step="1"
+            [value]="((settings$ | async)?.maxRetries ?? 0) | safeNumber"
+            (input)="onMaxRetriesChanged($event)"
+            class="w-full outline-none h-12 border-b border-b-gray-600 focus:border-b-blue-500 bg-transparent"
+            [class.text-gray-300]="disabled"
+            [class.border-b-red-500]="!!maxRetriesError(settings$ | async)"
+            id="maxRetries"
+            [disabled]="disabled"
+          />
+          <p
+            *ngIf="maxRetriesError(settings$ | async) as errMsg"
+            class="text-red-500 text-sm"
+          >
+            {{ errMsg }}
+          </p>
+        </div>
+
+        <div
+          *ngIf="customSettings.hasOwnProperty('retryFailureType')"
+          class="flex flex-col gap-2"
+        >
+          <label
+            class="text-blue-500 text-md w-fit"
+            [class.text-gray-300]="isRetryFailureTypeDisabled(settings$ | async)"
+            [matTooltip]="retryFailureTypeDescription"
+            matTooltipPosition="below"
+            >Retry failure type</label
+          >
+          <div class="flex flex-row flex-wrap gap-4">
+            <mat-checkbox
+              *ngFor="let opt of retryFailureTypeOptions"
+              id="retryFailureType-{{ opt.value }}"
+              [checked]="isRetryFailureTypeChecked(settings$ | async, opt.value)"
+              [disabled]="isRetryFailureTypeDisabled(settings$ | async)"
+              (change)="onRetryFailureTypeChanged(opt.value, $event.checked)"
+              color="primary"
+            >
+              {{ opt.label }}
+            </mat-checkbox>
+          </div>
+        </div>
       </div>
     </mat-expansion-panel>
   </mat-accordion>

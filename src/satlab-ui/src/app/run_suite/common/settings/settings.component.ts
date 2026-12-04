@@ -12,8 +12,12 @@ import {
   BooleanKeys,
   CustomSetting,
   InputBoxSetting,
+  MultiCheckboxSetting,
   NumberKeys,
+  RetryFailureTypeOption,
   SingleChoiceSetting,
+  StringKeys,
+  toggleRetryFailureType,
 } from '../../../models/run_suite_fields';
 import {MatExpansionModule} from '@angular/material/expansion';
 import {MatIconModule} from '@angular/material/icon';
@@ -97,6 +101,31 @@ export class SettingsComponent {
     const newSettings = this.customSettingsSignal().map(s => {
       if (s.format === 'checkbox' && s.key === key) {
         return {...s, state: {...s.state, value: val}};
+      }
+      return s;
+    }) as CustomSetting[];
+    this.settingsChanged.emit(newSettings);
+  }
+
+  protected onMultiCheckboxSettingsChanged(
+    key: StringKeys,
+    optionValue: string,
+    checked: boolean
+  ) {
+    const newSettings = this.customSettingsSignal().map(s => {
+      if (s.format === 'multiCheckbox' && s.key === key) {
+        const current = (s as MultiCheckboxSetting).state.value;
+        const nextValue =
+          key === 'retryFailureType'
+            ? toggleRetryFailureType(
+                current as RetryFailureTypeOption[],
+                optionValue as RetryFailureTypeOption,
+                checked
+              )
+            : checked
+            ? [...current.filter(v => v !== optionValue), optionValue]
+            : current.filter(v => v !== optionValue);
+        return {...s, state: {...s.state, value: nextValue}};
       }
       return s;
     }) as CustomSetting[];

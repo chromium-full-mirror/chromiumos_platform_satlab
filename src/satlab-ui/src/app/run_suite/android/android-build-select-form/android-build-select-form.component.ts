@@ -22,7 +22,10 @@ import {toObservable, takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {
   CheckboxSetting,
   CustomSetting,
+  formatRetryFailureType,
   getDefaultCTPTimeout,
+  getDefaultMaxRetries,
+  getDefaultRetryFailureType,
   getDefaultTrTimeout,
   getDefaultUseSignedImage,
   getDefaultUseTestRamdisk,
@@ -32,6 +35,10 @@ import {
   getShardingGroup,
   getTestplanShardingGroup,
   InputBoxSetting,
+  isValidMaxRetries,
+  MultiCheckboxSetting,
+  normalizeMaxRetries,
+  RetryFailureTypeOption,
   SingleChoiceSetting,
   ALTestingBasicFields,
   AndroidBuildBasicFields,
@@ -240,6 +247,8 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
     getDefaultCTPTimeout(),
     getDefaultTrTimeout(),
     getShardingGroup(),
+    getDefaultMaxRetries(),
+    getDefaultRetryFailureType(),
   ]);
   protected testplanSettings = this.withPrefetchCacheLock([
     getDefaultUseSignedImage(),
@@ -250,6 +259,8 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
     getDefaultCTPTimeout(),
     getDefaultTrTimeout(),
     getTestplanShardingGroup(),
+    getDefaultMaxRetries(),
+    getDefaultRetryFailureType(),
   ]);
   protected customSettings = signal<CustomSetting[]>([...this.settings]);
   private useSatlabCacheBeforePrefetch = false;
@@ -505,6 +516,18 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
           s => s.key === 'primaryAbiOnly'
         ) as CheckboxSetting
       )?.state.value ?? true;
+    const currentMaxRetries =
+      (
+        this.customSettings().find(
+          s => s.key === 'maxRetries'
+        ) as InputBoxSetting
+      )?.state.value ?? 0;
+    const currentRetryFailureType =
+      (
+        this.customSettings().find(
+          s => s.key === 'retryFailureType'
+        ) as MultiCheckboxSetting
+      )?.state.value ?? [];
 
     const signedImageSetting = getDefaultUseSignedImage();
     signedImageSetting.state.value = currentUseSignedImage;
@@ -519,6 +542,14 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
     prefetchSetting.state.value = currentPrefetch;
     const primaryAbiOnlySetting = getDefaultPrimaryAbiOnly();
     primaryAbiOnlySetting.state.value = currentPrimaryAbiOnly;
+    const maxRetriesSetting = getDefaultMaxRetries();
+    maxRetriesSetting.state.value = currentMaxRetries;
+    const retryFailureTypeSetting = getDefaultRetryFailureType();
+    retryFailureTypeSetting.state.value = [...currentRetryFailureType];
+    retryFailureTypeSetting.state.disabled = !(
+      isValidMaxRetries(currentMaxRetries) &&
+      normalizeMaxRetries(currentMaxRetries) > 0
+    );
 
     const baseSettings =
       tab === 'testplan' ? this.testplanSettings : this.settings;
@@ -529,6 +560,8 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
         if (s.key === 'useSatlabCache') return satlabCacheSetting;
         if (s.key === 'prefetch') return prefetchSetting;
         if (s.key === 'primaryAbiOnly') return primaryAbiOnlySetting;
+        if (s.key === 'maxRetries') return maxRetriesSetting;
+        if (s.key === 'retryFailureType') return retryFailureTypeSetting;
         return s;
       })
     );
@@ -589,6 +622,13 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
           ?.state.value ?? false;
     }
 
+    const maxRetriesVal = (
+      value.find(s => s.key === 'maxRetries') as InputBoxSetting | undefined
+    )?.state.value;
+    const retryFailureTypeDisabled = !(
+      isValidMaxRetries(maxRetriesVal) && normalizeMaxRetries(maxRetriesVal) > 0
+    );
+
     const updated = value.map(s => {
       if (s.key === 'useSatlabCache') {
         const checkbox = s as CheckboxSetting;
@@ -610,6 +650,16 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
             },
           };
         }
+      }
+      if (s.key === 'retryFailureType') {
+        const multiCheckbox = s as MultiCheckboxSetting;
+        return {
+          ...multiCheckbox,
+          state: {
+            ...multiCheckbox.state,
+            disabled: retryFailureTypeDisabled,
+          },
+        };
       }
       return s;
     });
@@ -706,6 +756,19 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
     const primaryAbiOnly =
       (settings.find(s => s.key === 'primaryAbiOnly') as CheckboxSetting)?.state
         .value ?? true;
+    const maxRetries = normalizeMaxRetries(
+      (settings.find(s => s.key === 'maxRetries') as InputBoxSetting)?.state
+        .value
+    );
+    const retryFailureTypeValues =
+      (settings.find(s => s.key === 'retryFailureType') as MultiCheckboxSetting)
+        ?.state.value ?? [];
+    const retryFailureType =
+      maxRetries > 0
+        ? formatRetryFailureType(
+            retryFailureTypeValues as RetryFailureTypeOption[]
+          )
+        : '';
 
     let task: Suite | Test | Testplan;
     if (tab === 'suite' || tab === 'test') {
@@ -760,6 +823,8 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
         useTestRamdisk: useTestRamdisk,
         useSatlabCache: useSatlabCache,
         primaryAbiOnly: primaryAbiOnly,
+        maxRetries: maxRetries,
+        retryFailureType: retryFailureType,
       },
     };
 
