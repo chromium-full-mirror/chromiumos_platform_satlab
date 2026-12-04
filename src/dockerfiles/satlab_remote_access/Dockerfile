@@ -126,23 +126,23 @@ COPY --chmod=755 dockerfiles/satlab_remote_access/tools/host_command.py \
     dockerfiles/satlab_remote_access/tools/docker-system-summary.py /usr/local/bin/
 
 # NOTE about cipd:
-# There are two cipd executables. One is located at /root/depot_tools/cipd and the
-# other is located at /cipd/cipd.
-# The one located at /root/depot_tools/cipd is the version of cipd that is used to
-# bootstrap the cipd repository. Its existence is an implementation detail.
-# The instance of cipd located at /cipd/cipd is intended to be available on the path
-# so that the shivas and satlab tools can update themselves. Self-updating works by
-# executing a cipd command.
+# depot_tools is cloned solely to bootstrap /cipd in a single layer and is
+# removed immediately afterward so its pinned .cipd_client binary (which may lag
+# behind infra/tools/cipd latest and retain older Go toolchains such as
+# CVE-2026-97040) is not left in the final image. Subsequent cipd invocations
+# (including child images and force-update-cipd) use /usr/local/bin/cipd
+# (symlinked to /cipd/cipd).
 
 # Set up CIPD and run CIPD ensure.
 WORKDIR /
 RUN /bin/mkdir -p /cipd && /bin/chmod a+x /cipd && /bin/chmod a+r /cipd
-RUN # increment this number to bypass the cache: 5
-RUN /usr/bin/git -C /root clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+RUN # increment this number to bypass the cache: 6
 COPY dockerfiles/satlab_remote_access/cipd/spec /cipd/spec
-RUN /root/depot_tools/cipd ensure -ensure-file /cipd/spec -root /cipd -ensure-file-output /cipd/cipd_package_info.txt && \
+RUN /usr/bin/git -C /root clone --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git && \
+    /root/depot_tools/cipd ensure -ensure-file /cipd/spec -root /cipd -ensure-file-output /cipd/cipd_package_info.txt && \
     # The only non-hidden files in /root/download are executables managed by CIPD. Make them executable by users.
-    /bin/chmod ugo+rx /cipd/shivas /cipd/satlab
+    /bin/chmod ugo+rx /cipd/cipd /cipd/shivas /cipd/satlab && \
+    rm -rf /root/depot_tools
 # Add links to executables stored in /cipd.
 RUN ln -s -t /usr/local/bin /cipd/shivas /cipd/satlab
 # Add symlink to cipd executable itself.

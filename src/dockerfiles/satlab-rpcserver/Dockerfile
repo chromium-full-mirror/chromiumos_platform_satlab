@@ -6,7 +6,7 @@ ARG REGISTRY_URI=us-docker.pkg.dev/chromeos-partner-moblab/satlab
 ARG LABEL=autopush
 ARG COMMON_CORE_LABEL=autopush
 ARG COMMON_CORE_URI=gcr.io/chromeos-partner-moblab
-ARG GCLOUD_CLI_VER=594.0.0
+ARG GCLOUD_CLI_VER=595.0.0
 
 ###########################################################
 
@@ -43,9 +43,9 @@ RUN apk add --no-cache --upgrade \
     git \
     wget
 RUN /bin/mkdir -p /cipd && /bin/chmod a+x /cipd && /bin/chmod a+r /cipd
-RUN # increment this number to bypass the cache: 4
+RUN # increment this number to bypass the cache: 5
 COPY dockerfiles/satlab-rpcserver/cipd/spec/ /cipd/spec
-RUN /root/depot_tools/cipd ensure -ensure-file /cipd/spec -root /cipd -ensure-file-output /cipd/cipd_package_info.txt && \
+RUN /usr/local/bin/cipd ensure -ensure-file /cipd/spec -root /cipd -ensure-file-output /cipd/cipd_package_info.txt && \
     # The only non-hidden files in /root/download are executables managed by CIPD. Make them executable by users.
     /bin/chmod ugo+rx /cipd/satlabrpcserver
 

@@ -6,4 +6,4 @@
 
 # Update all the packages in the cipd directory at once.
 
-sudo /root/depot_tools/cipd ensure -root /cipd -ensure-file /cipd/spec
+sudo /usr/local/bin/cipd ensure -root /cipd -ensure-file /cipd/spec
