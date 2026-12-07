@@ -353,6 +353,7 @@ services:
     volumes:
       - /dev:/dev
       - satlab_keys:/creds/service_accounts:rw
+      - partner_testing_rsa:/creds/ssh_keys:ro
     tmpfs:
       - /run/satlab-secrets:rw,noexec,nosuid,nodev,size=1m,mode=0700
     devices:
@@ -370,6 +371,7 @@ services:
       - dualconduit
       - dns
       - labservice
+      - partner_testing_rsa
       - passport
   ###########################################################################ate-labserver
   ate-labserver:
@@ -458,10 +460,12 @@ services:
       - ate_tmp:/tmp/cloud-ate-shared:rw
       - tf_res:/tradefed:rw
       - satlab_keys:/creds/service_accounts:rw
+      - partner_testing_rsa:/creds/ssh_keys:ro
     tmpfs:
       - /run/satlab-secrets:rw,noexec,nosuid,nodev,size=1m,mode=0700
     depends_on:
       - ate-labserver
+      - partner_testing_rsa
   ###########################################################################labservice
   labservice:
     container_name: labservice

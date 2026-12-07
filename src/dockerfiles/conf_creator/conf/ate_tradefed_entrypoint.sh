@@ -28,4 +28,11 @@ else
   echo "WARNING: GTS API key not loaded; continuing without APE_API_KEY." >&2
 fi
 
+if [[ -f /creds/ssh_keys/partner_testing_rsa ]]; then
+  install -d -m 0700 /home/shell/.ssh
+  install -m 0400 /creds/ssh_keys/partner_testing_rsa /home/shell/.ssh/testing_rsa
+else
+  echo "WARNING: /creds/ssh_keys/partner_testing_rsa not found; skipping SSH key setup." >&2
+fi
+
 exec /tradefed/tradefed_host_up.sh "$@"
