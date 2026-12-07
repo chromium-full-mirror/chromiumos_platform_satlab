@@ -9,4 +9,3 @@ parallel-ssh
 python-nmap
 requests
 six==1.15.0
-wheel
