@@ -54,6 +54,7 @@ import {LoadingComponent} from 'app/run_suite/common/loading/loading.component';
 import {LoadingButtonComponent} from 'app/common/loading-button/loading-button.component';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
 import {AndroidBuildPickerComponent} from '../common/android-build-picker/android-build-picker.component';
+import {BranchCompatibilityWarningComponent} from '../common/branch-compatibility-warning/branch-compatibility-warning.component';
 import {ProvisionFormComponent} from '../common/provision-form/provision-form.component';
 import {ShowDutComponent} from 'app/run_suite/common/show-dut/show-dut.component';
 import {TestOptionsCardComponent} from 'app/run_suite/common/test-options-card/test-options-card.component';
@@ -78,6 +79,7 @@ import {toIterator} from 'app/utils/iterator';
   styleUrls: ['./android-build-select-form.component.scss'],
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
+    BranchCompatibilityWarningComponent,
     CommonModule,
     LoadingButtonComponent,
     LoadingComponent,
@@ -297,6 +299,18 @@ export class AndroidBuildSelectFormComponent implements OnDestroy {
   protected provisionBranch = computed(() => {
     const provision = this.provisionSignal();
     return provision.mode === 'DEFAULT' ? provision.value.branch : '';
+  });
+
+  /**
+   * The manually selected Android Build test branch, or '' when using a
+   * recommended pinned build, Google Drive, or when unset.
+   */
+  protected testBranch = computed(() => {
+    if (this.pinnedSuiteSignal()) {
+      return '';
+    }
+    const basic = this.basicFieldsSignal();
+    return basic.mode === 'ANDROID_BUILD' ? basic.buildValues.branch : '';
   });
 
   /** The target being provisioned, or '' when provisioning is skipped. */

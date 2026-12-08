@@ -41,6 +41,7 @@ service SatlabRpcService {
   rpc ListDrive (ListDriveRequest) returns (ListDriveResponse);
   rpc GetXtsPins(GetXtsPinsRequest) returns (GetXtsPinsResponse);
   rpc PrefetchArtifacts(PrefetchArtifactsRequest) returns (stream PrefetchArtifactsResponse);
+  rpc IsAndroidReleaseBranch(IsAndroidReleaseBranchRequest) returns (IsAndroidReleaseBranchResponse);
 
   // Autoqual
   rpc ListTestEfforts(ListTestEffortsRequest) returns (ListTestEffortsResponse);
@@ -1790,4 +1791,14 @@ message PrefetchArtifactsResponse {
   int32 artifact_index = 7;
   // Total number of artifacts being prefetched in this request.
   int32 artifact_count = 8;
+}
+
+// NEXT_TAG = 2
+message IsAndroidReleaseBranchRequest {
+  string branch = 1;
+}
+
+// NEXT_TAG = 2
+message IsAndroidReleaseBranchResponse {
+  bool is_release_branch = 1;
 }

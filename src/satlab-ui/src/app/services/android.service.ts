@@ -4,6 +4,7 @@ import {
   CreateTestEffortRequest,
   Dim,
   GetXtsPinsRequest,
+  IsAndroidReleaseBranchRequest,
   ListAndroidBranchesRequest,
   ListAndroidBuildsRequest,
   ListAndroidSuitesRequest,
@@ -39,9 +40,9 @@ import {
 const METADATA_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_METADATA_CACHE_ENTRIES = 128;
 
-interface CachedMetadataEntry {
+interface CachedMetadataEntry<T> {
   expiresAt: number;
-  observable$: Observable<string[]>;
+  observable$: Observable<T>;
 }
 
 export const XTS_TYPES = ['cts', 'gts', 'sts', 'vts'] as const;
@@ -144,8 +145,9 @@ function pinVariant(msg: XtsPinVariantPb): XtsPinVariant {
 })
 export class AndroidService {
   private client: SatlabRpcServiceClient;
-  private branchesCache = new Map<string, CachedMetadataEntry>();
-  private targetsCache = new Map<string, CachedMetadataEntry>();
+  private branchesCache = new Map<string, CachedMetadataEntry<string[]>>();
+  private targetsCache = new Map<string, CachedMetadataEntry<string[]>>();
+  private releaseBranchCache = new Map<string, CachedMetadataEntry<boolean>>();
 
   constructor() {
     this.client = new SatlabRpcServiceClient(getRPCHost());
@@ -154,6 +156,7 @@ export class AndroidService {
   public clearCache(): void {
     this.branchesCache.clear();
     this.targetsCache.clear();
+    this.releaseBranchCache.clear();
   }
 
   public listBranches(targets: string[]) {
@@ -189,15 +192,51 @@ export class AndroidService {
     });
   }
 
+  public isReleaseBranch(branch: string): Observable<boolean> {
+    const normalizedBranch = branch.trim();
+    if (!normalizedBranch) {
+      return throwError(() => new Error('Branch must not be empty'));
+    }
+
+    return this.getCachedValue(
+      this.releaseBranchCache,
+      normalizedBranch,
+      () => {
+        const req = new IsAndroidReleaseBranchRequest().setBranch(
+          normalizedBranch
+        );
+        return this.client
+          .isAndroidReleaseBranch(req, {})
+          .then(resp => resp.getIsReleaseBranch());
+      }
+    );
+  }
+
   private getCachedList(
-    cache: Map<string, CachedMetadataEntry>,
+    cache: Map<string, CachedMetadataEntry<string[]>>,
     key: string,
     loader: () => Promise<string[]>
   ): Observable<string[]> {
+    return this.getCachedValue(
+      cache,
+      key,
+      loader,
+      items => Array.from(new Set(items)),
+      items => [...items]
+    );
+  }
+
+  private getCachedValue<T>(
+    cache: Map<string, CachedMetadataEntry<T>>,
+    key: string,
+    loader: () => Promise<T>,
+    transform: (value: T) => T = value => value,
+    clone: (value: T) => T = value => value
+  ): Observable<T> {
     const now = Date.now();
     const existing = cache.get(key);
     if (existing && existing.expiresAt > now) {
-      return existing.observable$.pipe(map(items => [...items]));
+      return existing.observable$.pipe(map(clone));
     }
     if (existing) {
       cache.delete(key);
@@ -218,7 +257,7 @@ export class AndroidService {
     }
 
     const observable$ = defer(() => from(loader())).pipe(
-      map(items => Array.from(new Set(items))),
+      map(transform),
       catchError(err => {
         if (cache.get(key)?.observable$ === observable$) {
           cache.delete(key);
@@ -232,7 +271,7 @@ export class AndroidService {
       expiresAt: now + METADATA_CACHE_TTL_MS,
       observable$,
     });
-    return observable$.pipe(map(items => [...items]));
+    return observable$.pipe(map(clone));
   }
 
   public listBuilds(board: string, branch: string, targets: string[]) {

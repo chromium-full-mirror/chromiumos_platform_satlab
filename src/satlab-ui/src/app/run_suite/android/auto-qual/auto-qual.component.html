@@ -209,6 +209,11 @@
           (isLoadingChanged)="onLoadingChanged($event)"
         ></app-android-build-picker>
 
+        <app-branch-compatibility-warning
+          [osBranch]="branchSignal()"
+          [testBranch]="isCrossBranchSignal() ? testBranchSignal() : ''"
+        ></app-branch-compatibility-warning>
+
         <div class="my-2">
           <mat-slide-toggle
             (change)="onFirmwareVersionEnabledChanged($event.checked)"

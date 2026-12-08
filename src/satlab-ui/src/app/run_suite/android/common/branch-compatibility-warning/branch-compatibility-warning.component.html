@@ -1,0 +1,11 @@
+<div
+  *ngIf="warningMessage() as message"
+  role="alert"
+  class="mt-3 p-3 rounded border border-yellow-300 bg-yellow-100 text-sm text-yellow-900 flex items-start gap-2"
+>
+  <mat-icon
+    class="shrink-0 text-yellow-700 !text-[20px] !leading-none !w-5 !h-5 mt-0.5"
+    >warning</mat-icon
+  >
+  <span>{{ message }}</span>
+</div>

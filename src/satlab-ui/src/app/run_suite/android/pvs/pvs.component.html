@@ -53,6 +53,11 @@
         (errorsChanged)="onTestOptionsErrorsChanged($event)"
       ></app-test-source-picker>
 
+      <app-branch-compatibility-warning
+        [osBranch]="provisionBranch()"
+        [testBranch]="testBranch()"
+      ></app-branch-compatibility-warning>
+
       <div class="mt-4">
         <div
           *ngIf="tabSignal() === 'storage'"

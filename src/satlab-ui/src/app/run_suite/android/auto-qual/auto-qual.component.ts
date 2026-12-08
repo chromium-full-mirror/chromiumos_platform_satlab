@@ -37,6 +37,7 @@ import {MatSlideToggleModule} from '@angular/material/slide-toggle';
 import {ALBuildBasic, ICustomSettings} from 'app/models/run_suite_fields';
 import {AdvancedSettingsComponent} from 'app/run_suite/common/advanced-settings/advanced-settings.component';
 import {AndroidBuildPickerComponent} from '../../android/common/android-build-picker/android-build-picker.component';
+import {BranchCompatibilityWarningComponent} from '../common/branch-compatibility-warning/branch-compatibility-warning.component';
 
 export interface FirmwareRow {
   target: FirmwareTargetType;
@@ -72,6 +73,7 @@ export enum Status {
     MatSlideToggleModule,
     AndroidBuildPickerComponent,
     AdvancedSettingsComponent,
+    BranchCompatibilityWarningComponent,
   ],
   templateUrl: './auto-qual.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

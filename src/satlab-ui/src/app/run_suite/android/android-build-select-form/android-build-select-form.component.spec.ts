@@ -12,6 +12,7 @@ import {
 } from 'app/models/run_suite_fields';
 import {LoadingComponent} from 'app/run_suite/common/loading/loading.component';
 import {SettingsComponent} from 'app/run_suite/common/settings/settings.component';
+import {AndroidService} from 'app/services/android.service';
 import {NotificationService} from 'app/services/notification.service';
 import {
   PrefetchArtifactsParams,
@@ -20,6 +21,7 @@ import {
   RunService,
 } from 'app/services/run.service';
 import {PrefetchArtifactsResponse} from 'app/services/satlabrpc_pb';
+import {BranchCompatibilityWarningComponent} from '../common/branch-compatibility-warning/branch-compatibility-warning.component';
 import {AndroidBuildSelectFormComponent} from './android-build-select-form.component';
 
 @Component({selector: 'app-show-dut', template: '', standalone: true})
@@ -85,6 +87,7 @@ describe('AndroidBuildSelectFormComponent', () => {
   let fixture: ComponentFixture<AndroidBuildSelectFormComponent>;
   let runServiceSpy: jasmine.SpyObj<RunService>;
   let notificationSpy: jasmine.SpyObj<NotificationService>;
+  let androidServiceSpy: jasmine.SpyObj<AndroidService>;
 
   const findCheckbox = (key: string): CheckboxSetting =>
     (component as unknown as {customSettings: () => CustomSetting[]})
@@ -116,16 +119,24 @@ describe('AndroidBuildSelectFormComponent', () => {
       'NotificationService',
       ['info', 'error']
     );
+    androidServiceSpy = jasmine.createSpyObj<AndroidService>('AndroidService', [
+      'isReleaseBranch',
+    ]);
+    androidServiceSpy.isReleaseBranch.and.callFake((branch: string) =>
+      of(branch.includes('release'))
+    );
 
     TestBed.configureTestingModule({
       imports: [AndroidBuildSelectFormComponent, NoopAnimationsModule],
       providers: [
+        {provide: AndroidService, useValue: androidServiceSpy},
         {provide: RunService, useValue: runServiceSpy},
         {provide: NotificationService, useValue: notificationSpy},
       ],
     }).overrideComponent(AndroidBuildSelectFormComponent, {
       set: {
         imports: [
+          BranchCompatibilityWarningComponent,
           CommonModule,
           LoadingButtonComponent,
           LoadingComponent,
@@ -693,5 +704,77 @@ describe('AndroidBuildSelectFormComponent', () => {
       .args[0] as RunAndroidOSRequest;
     expect(runArg.advanceSettings.maxRetries).toBe(2);
     expect(runArg.advanceSettings.retryFailureType).toBe('provision,infra');
+  });
+
+  it('shows mixed-branch warning for manual branches and suppresses it for pinned builds, skip provisioning, or Drive', () => {
+    const comp = component as unknown as {
+      onProvisionFormChanged: (v: unknown) => void;
+      onSourceValuesChanged: (v: unknown) => void;
+    };
+    const getAlert = () =>
+      fixture.nativeElement.querySelector('[role="alert"]') as HTMLElement | null;
+
+    comp.onProvisionFormChanged({
+      mode: 'DEFAULT',
+      value: {
+        branch: 'arsp-26Q2-desktop-release',
+        target: 'brya-userdebug',
+        build: '15900000',
+      },
+    });
+
+    // Recommended pinned build (suite set) suppresses the warning even when branch types differ.
+    comp.onSourceValuesChanged({
+      mode: 'ANDROID_BUILD',
+      suite: 'cts',
+      buildValues: {
+        branch: 'partner-android17-tests-dev',
+        target: 'test_suites_x86_64-cp2a',
+        build: '16222257',
+      },
+    });
+    fixture.detectChanges();
+    expect(getAlert()).toBeNull();
+    expect(androidServiceSpy.isReleaseBranch).not.toHaveBeenCalled();
+
+    // Opting out to manual selection (no suite) shows the warning.
+    comp.onSourceValuesChanged({
+      mode: 'ANDROID_BUILD',
+      buildValues: {
+        branch: 'partner-android17-tests-dev',
+        target: 'test_suites_x86_64-cp2a',
+        build: '16222257',
+      },
+    });
+    fixture.detectChanges();
+    const alert = getAlert();
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain('arsp-26Q2-desktop-release');
+    expect(alert!.textContent).toContain('partner-android17-tests-dev');
+
+    // Switching to Google Drive hides the warning.
+    comp.onSourceValuesChanged({
+      mode: 'GOOGLE_DRIVE',
+      suite: 'gts',
+      zipFileId: 'drive-file-id',
+    });
+    fixture.detectChanges();
+    expect(getAlert()).toBeNull();
+
+    // Re-selecting manual mixed branch shows warning again, and Skip provisioning hides it.
+    comp.onSourceValuesChanged({
+      mode: 'ANDROID_BUILD',
+      buildValues: {
+        branch: 'partner-android17-tests-dev',
+        target: 'test_suites_x86_64-cp2a',
+        build: '16222257',
+      },
+    });
+    fixture.detectChanges();
+    expect(getAlert()).not.toBeNull();
+
+    comp.onProvisionFormChanged({mode: 'SKIP'});
+    fixture.detectChanges();
+    expect(getAlert()).toBeNull();
   });
 });

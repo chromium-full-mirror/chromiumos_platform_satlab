@@ -2,6 +2,8 @@ import {AndroidService} from './android.service';
 import {
   CreateTestEffortRequest,
   CreateTestEffortResponse,
+  IsAndroidReleaseBranchRequest,
+  IsAndroidReleaseBranchResponse,
   ListAndroidBranchesRequest,
   ListAndroidBranchesResponse,
   ListAndroidTargetsRequest,
@@ -292,5 +294,79 @@ describe('AndroidService', () => {
     );
     expect(captured[3].getMaxRetries()).toBe(0);
     expect(captured[3].getRetryFailureType()).toBe('');
+  });
+
+  it('should cache isReleaseBranch, trim branch names, clear via clearCache(), and reject blank branches', async () => {
+    const spy = spyOn(
+      (
+        service as unknown as {
+          client: {
+            isAndroidReleaseBranch: (
+              req: IsAndroidReleaseBranchRequest
+            ) => Promise<IsAndroidReleaseBranchResponse>;
+          };
+        }
+      ).client,
+      'isAndroidReleaseBranch'
+    ).and.callFake((req: IsAndroidReleaseBranchRequest) => {
+      expect(req.getBranch()).toBe('arsp-26Q2-desktop-release');
+      return Promise.resolve(
+        new IsAndroidReleaseBranchResponse().setIsReleaseBranch(true)
+      );
+    });
+
+    await expectAsync(
+      firstValueFrom(service.isReleaseBranch('   '))
+    ).toBeRejectedWithError('Branch must not be empty');
+    expect(spy).not.toHaveBeenCalled();
+
+    const [first, second] = await Promise.all([
+      firstValueFrom(service.isReleaseBranch(' arsp-26Q2-desktop-release ')),
+      firstValueFrom(service.isReleaseBranch('arsp-26Q2-desktop-release')),
+    ]);
+    expect(first).toBeTrue();
+    expect(second).toBeTrue();
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    service.clearCache();
+    const third = await firstValueFrom(
+      service.isReleaseBranch('arsp-26Q2-desktop-release')
+    );
+    expect(third).toBeTrue();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('should evict isReleaseBranch cache entry on error so retries succeed', async () => {
+    let attempts = 0;
+    const spy = spyOn(
+      (
+        service as unknown as {
+          client: {
+            isAndroidReleaseBranch: (
+              req: IsAndroidReleaseBranchRequest
+            ) => Promise<IsAndroidReleaseBranchResponse>;
+          };
+        }
+      ).client,
+      'isAndroidReleaseBranch'
+    ).and.callFake(() => {
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(new Error('transient RPC failure'));
+      }
+      return Promise.resolve(
+        new IsAndroidReleaseBranchResponse().setIsReleaseBranch(false)
+      );
+    });
+
+    await expectAsync(
+      firstValueFrom(service.isReleaseBranch('arsp-main'))
+    ).toBeRejectedWithError('transient RPC failure');
+
+    const recovered = await firstValueFrom(
+      service.isReleaseBranch('arsp-main')
+    );
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(recovered).toBeFalse();
   });
 });

@@ -34,7 +34,14 @@ describe('AutoQualComponent', () => {
       'listBranches',
       'listTargets',
       'listBuilds',
+      'isReleaseBranch',
     ]);
+    androidServiceSpy.listBranches.and.returnValue(of([]));
+    androidServiceSpy.listTargets.and.returnValue(of([]));
+    androidServiceSpy.listBuilds.and.returnValue(of([]));
+    androidServiceSpy.isReleaseBranch.and.callFake((branch: string) =>
+      of(branch.includes('release'))
+    );
     androidServiceSpy.listTestEfforts.and.returnValue(
       of(new ListTestEffortsResponse())
     );
@@ -274,6 +281,31 @@ describe('AutoQualComponent', () => {
       );
       expect(androidServiceSpy.listTestEfforts).toHaveBeenCalled();
     }));
+  });
+
+  it('should show mixed-branch warning only when cross-branch mixes release and non-release', () => {
+    const comp = component as unknown as {
+      branchSignal: {set: (v: string) => void};
+      isCrossBranchSignal: {set: (v: boolean) => void};
+      testBranchSignal: {set: (v: string) => void};
+    };
+
+    comp.branchSignal.set('arsp-26Q3-desktop-release');
+    comp.isCrossBranchSignal.set(true);
+    comp.testBranchSignal.set('partner-android17-tests-dev');
+    fixture.detectChanges();
+
+    const alert = fixture.nativeElement.querySelector(
+      '[role="alert"]'
+    ) as HTMLElement | null;
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain('arsp-26Q3-desktop-release');
+    expect(alert!.textContent).toContain('partner-android17-tests-dev');
+
+    // Toggling off separate test build hides the warning.
+    comp.isCrossBranchSignal.set(false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
   });
 });
 

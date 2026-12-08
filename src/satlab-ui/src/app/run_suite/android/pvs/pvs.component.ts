@@ -31,6 +31,7 @@ import {
   InputBoxSetting,
   SingleChoiceSetting,
 } from 'app/models/run_suite_fields';
+import {BranchCompatibilityWarningComponent} from '../common/branch-compatibility-warning/branch-compatibility-warning.component';
 import {ProvisionFormComponent} from '../common/provision-form/provision-form.component';
 import {TestOptionsCardComponent} from 'app/run_suite/common/test-options-card/test-options-card.component';
 import {
@@ -51,6 +52,7 @@ import {MatInputModule} from '@angular/material/input';
   styleUrls: ['./pvs.component.scss'],
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
+    BranchCompatibilityWarningComponent,
     LoadingComponent,
     LoadingButtonComponent,
     NgIf,
@@ -171,6 +173,16 @@ export class PvsComponent implements OnInit, OnDestroy {
       });
     }
   }
+
+  protected provisionBranch = computed(() => {
+    const provision = this.provisionSignal();
+    return provision.mode === 'DEFAULT' ? provision.value.branch : '';
+  });
+
+  protected testBranch = computed(() => {
+    const basic = this.basicFieldsSignal();
+    return basic.mode === 'ANDROID_BUILD' ? basic.buildValues.branch : '';
+  });
 
   protected provisionFormValid = computed(() => {
     const provision = this.provisionSignal();
