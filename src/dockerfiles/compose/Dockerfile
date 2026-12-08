@@ -25,11 +25,12 @@ RUN apk add --no-cache --upgrade \
   linux-headers \
   openssh-client \
   openssl-dev \
-  py-pip \
+  py3-pip \
   python3 \
   python3-dev \
   py3-setuptools \
-  zlib-dev
+  zlib-dev \
+  && rm -rf /usr/lib/python*/ensurepip/_bundled/pip-*.whl
 
 # If the args left empty the script will leave the values in .env as is.
 ARG ATS_VER
@@ -69,16 +70,16 @@ RUN pip3 install --upgrade pip && pip3 install --no-cache-dir -r requirements.tx
 
 WORKDIR /install
 COPY --from=common /install/* .
-RUN pip install *.whl
-RUN rm -rf /install
+RUN pip3 install *.whl \
+  && rm -rf /install
 
 WORKDIR /
 COPY dockerfiles/satlab_remote_access/tools/host_command.py \
-     dockerfiles/satlab_remote_access/tools/get_host_identifier \
-     dockerfiles/satlab_remote_access/tools/get_host_ip \
-     dockerfiles/satlab_remote_access/tools/get_host_mac \
-     dockerfiles/satlab_remote_access/tools/get_host_os_version \
-     tools/update_satlab_config_override.py /usr/local/bin/
+  dockerfiles/satlab_remote_access/tools/get_host_identifier \
+  dockerfiles/satlab_remote_access/tools/get_host_ip \
+  dockerfiles/satlab_remote_access/tools/get_host_mac \
+  dockerfiles/satlab_remote_access/tools/get_host_os_version \
+  tools/update_satlab_config_override.py /usr/local/bin/
 RUN  chmod uog+rx /usr/local/bin/get_host_identifier \
   && chmod uog+rx /usr/local/bin/get_host_ip  \
   && chmod uog+rx /usr/local/bin/get_host_mac \
