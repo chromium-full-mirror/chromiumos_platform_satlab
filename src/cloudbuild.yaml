@@ -141,6 +141,7 @@ steps:
     args:
       [
         "build",
+        "--build-arg", "BASE_REGISTRY_URI=${_BASE_REGISTRY_URI}",
         "--build-arg", "REGISTRY_URI=${_REGISTRY_URI}",
         "--build-arg", "LABEL=${__LABEL}",
         "-t", "${_REGISTRY_URI}/envoy-proxy:${__BUILD_VERSION}",
@@ -152,6 +153,7 @@ steps:
       - "DOCKER_BUILDKIT=1"
     waitFor:
       - "envoyproxy"
+      - "debian-trixie-slim"
 
   - id: logrotate
     name: "gcr.io/cloud-builders/docker"
