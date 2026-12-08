@@ -37,7 +37,7 @@ steps:
     waitFor: ['-']
   - id: otelcol-google
     name: "gcr.io/cloud-builders/docker"
-    args: ["pull", "us-docker.pkg.dev/cloud-ops-agents-artifacts/google-cloud-opentelemetry-collector/otelcol-google:0.165.2-r.1"]
+    args: ["pull", "us-docker.pkg.dev/cloud-ops-agents-artifacts/google-cloud-opentelemetry-collector/otelcol-google:0.166.0"]
     waitFor: ['-']
   - id: ubuntu
     name: "gcr.io/cloud-builders/docker"
