@@ -7,15 +7,27 @@
 
 ARG BASE_REGISTRY_URI=us-docker.pkg.dev/chromeos-partner-moblab/base-containers
 
-FROM ${BASE_REGISTRY_URI}/envoyproxy/envoy:v1.15.2
+# Keep the Envoy v1.15.2 binary (for v2 xDS config compatibility), copied onto
+# a maintained Debian base image instead of its EOL Ubuntu 18.04 (Bionic) base.
+FROM ${BASE_REGISTRY_URI}/envoyproxy/envoy:v1.15.2 AS envoy
+
+FROM ${BASE_REGISTRY_URI}/debian:trixie-slim
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /etc/envoy /var/log/satlab
 
 ARG UID=246
 
-RUN addgroup --gid $UID moblab && adduser --ingroup moblab --uid $UID --disabled-password --gecos "" moblab
+RUN groupadd --system --gid "${UID}" moblab \
+    && useradd --system --gid "${UID}" --uid "${UID}" --no-create-home --shell /usr/sbin/nologin moblab \
+    && chown moblab:moblab /var/log/satlab
 
-COPY --chown=moblab dockerfiles/envoy/envoy.yaml /etc/envoy/envoy.yaml
+COPY --from=envoy /usr/local/bin/envoy /usr/local/bin/envoy
+COPY --chown=moblab:moblab --chmod=0644 dockerfiles/envoy/envoy.yaml /etc/envoy/envoy.yaml
 
 USER moblab
 
-CMD /usr/local/bin/envoy -c /etc/envoy/envoy.yaml
+CMD ["/usr/local/bin/envoy", "-c", "/etc/envoy/envoy.yaml"]
 
