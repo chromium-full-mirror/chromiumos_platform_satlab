@@ -1,0 +1,172 @@
+<mat-card
+  class="assignment-card overflow-hidden"
+  [class.assignment-card-completed]="isCompleted"
+>
+  <div class="card-header flex flex-wrap items-center justify-between gap-4">
+    <div class="min-w-0 flex-1">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h2 class="card-title m-0">{{ assignment.displayName }}</h2>
+        <span
+          class="status-badge"
+          [ngClass]="stateBadgeClass"
+          data-testid="assignment-state-badge"
+        >
+          <mat-icon *ngIf="isCompleted; else statusDotTpl" class="status-check">
+            check
+          </mat-icon>
+          <ng-template #statusDotTpl>
+            <span class="status-dot" aria-hidden="true"></span>
+          </ng-template>
+          {{ stateLabel }}
+        </span>
+      </div>
+
+      <div
+        class="card-meta mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1"
+        data-testid="assignment-metadata"
+      >
+        <span class="meta-strong">{{ deviceLabel }}</span>
+        <ng-container *ngIf="hasDutReadiness">
+          <span class="meta-sep" aria-hidden="true">&middot;</span>
+          <span
+            [class.dut-readiness-warn]="resolvedReadyDutCount === 0"
+            data-testid="dut-readiness"
+          >
+            {{ dutReadinessLabel }}
+          </span>
+        </ng-container>
+        <span class="meta-sep" aria-hidden="true">&middot;</span>
+        <span>Cycle {{ assignment.cycle }}</span>
+        <span class="meta-sep" aria-hidden="true">&middot;</span>
+        <span>OS build {{ osBuildLabel }}</span>
+        <span class="meta-sep" aria-hidden="true">&middot;</span>
+        <span>
+          {{ assignment.presets.length }}
+          {{ assignment.presets.length === 1 ? 'preset' : 'presets' }}
+        </span>
+      </div>
+    </div>
+
+    <div
+      *ngIf="isUpcoming; else runActionTpl"
+      class="upcoming-header-note flex items-center gap-1.5"
+      data-testid="upcoming-notice"
+    >
+      <mat-icon class="notice-icon">schedule</mat-icon>
+      <span>Runs unlock when active</span>
+    </div>
+
+    <ng-template #runActionTpl>
+      <!-- Focusable while the button is disabled so keyboard users can still
+           read why it is unavailable. -->
+      <span
+        *ngIf="isSelectionEnabled()"
+        [matTooltip]="runAllTooltip"
+        [attr.tabindex]="canRunAll ? null : 0"
+        class="action-tooltip"
+        data-testid="run-all-tooltip"
+      >
+        <button
+          *ngIf="isCompleted; else primaryRunAllTpl"
+          mat-stroked-button
+          type="button"
+          class="run-all-btn-supplemental"
+          [disabled]="!canRunAll"
+          (click)="onRunAllClick()"
+          data-testid="run-all-btn"
+        >
+          <mat-icon class="action-icon">play_arrow</mat-icon>
+          {{ runAllButtonLabel }}
+        </button>
+        <ng-template #primaryRunAllTpl>
+          <button
+            mat-flat-button
+            type="button"
+            class="run-all-btn"
+            [disabled]="!canRunAll"
+            (click)="onRunAllClick()"
+            data-testid="run-all-btn"
+          >
+            <mat-icon class="action-icon">play_arrow</mat-icon>
+            {{ runAllButtonLabel }}
+          </button>
+        </ng-template>
+      </span>
+    </ng-template>
+  </div>
+
+  <div *ngIf="assignment.presets.length > 0; else noPresetsTpl">
+    <ng-container *ngIf="isSelectionEnabled(); else flatPresetsTpl">
+      <div class="group-header" data-testid="bulk-group-header">
+        <mat-checkbox
+          #selectAllBox
+          class="select-all"
+          color="primary"
+          [checked]="allSelected()"
+          [indeterminate]="someSelected()"
+          (change)="toggleSelectAll()"
+          aria-label="Select all presets that run together"
+          data-testid="select-all-checkbox"
+        >
+        </mat-checkbox>
+        <!-- A native label so clicking the text toggles the checkbox once. -->
+        <label
+          class="group-label group-label-toggle"
+          [for]="selectAllBox.inputId"
+          data-testid="select-all-label"
+        >
+          <span class="group-title">Run together</span>
+          <span class="meta-sep" aria-hidden="true">&middot;</span>
+          <span class="group-title">{{ bulkEligiblePresets().length }}</span>
+          <span class="meta-sep" aria-hidden="true">&middot;</span>
+          <span class="group-hint">Shared pool &amp; OS build</span>
+        </label>
+      </div>
+      <app-preset-row
+        *ngFor="let preset of bulkEligiblePresets(); trackBy: trackPreset"
+        [assignment]="assignment"
+        [preset]="preset"
+        [showCheckbox]="true"
+        [selected]="isPresetSelected(preset)"
+        (runPreset)="onPresetRun($event)"
+        (toggleSelect)="onTogglePresetSelection(preset)"
+      ></app-preset-row>
+
+      <ng-container *ngIf="nonBulkPresets().length > 0">
+        <div
+          class="group-header group-header-individual"
+          data-testid="individual-group-header"
+        >
+          <span class="group-label">
+            <span class="group-title">Run individually</span>
+            <span class="meta-sep" aria-hidden="true">&middot;</span>
+            <span class="group-title">{{ nonBulkPresets().length }}</span>
+            <span class="meta-sep" aria-hidden="true">&middot;</span>
+            <span class="group-hint">{{ individualGroupHint }}</span>
+          </span>
+        </div>
+        <app-preset-row
+          *ngFor="let preset of nonBulkPresets(); trackBy: trackPreset"
+          [assignment]="assignment"
+          [preset]="preset"
+          (runPreset)="onPresetRun($event)"
+        ></app-preset-row>
+      </ng-container>
+    </ng-container>
+
+    <ng-template #flatPresetsTpl>
+      <app-preset-row
+        *ngFor="let preset of assignment.presets; trackBy: trackPreset"
+        [assignment]="assignment"
+        [preset]="preset"
+        (runPreset)="onPresetRun($event)"
+      ></app-preset-row>
+    </ng-template>
+  </div>
+
+  <ng-template #noPresetsTpl>
+    <div class="empty-presets px-5 py-6 text-center text-sm">
+      No presets in this checklist.
+    </div>
+  </ng-template>
+</mat-card>

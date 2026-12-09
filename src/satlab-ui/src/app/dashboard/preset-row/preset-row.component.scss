@@ -1,0 +1,162 @@
+$font-family: Roboto, 'Helvetica Neue', sans-serif;
+
+:host {
+  display: block;
+  font-family: $font-family;
+
+  ::ng-deep .mdc-button,
+  ::ng-deep .mdc-button__label {
+    font-family: $font-family !important;
+  }
+}
+
+:host:not(:first-child) .preset-row {
+  border-top: 1px solid #edf0f4;
+}
+
+.preset-row {
+  padding: 13px 22px;
+  transition: background-color 150ms ease;
+
+  &:hover {
+    background-color: #f8fafd;
+  }
+}
+
+// 40px state layer; the 18px box aligns with the card title. Tokens sit on
+// the checkbox itself so the theme's per-checkbox palette cannot win.
+.preset-select {
+  --mat-checkbox-selected-icon-color: #1a73e8;
+  --mat-checkbox-selected-hover-icon-color: #1765cc;
+  --mat-checkbox-selected-focus-icon-color: #1a73e8;
+  --mat-checkbox-selected-pressed-icon-color: #1765cc;
+  --mat-checkbox-selected-checkmark-color: #ffffff;
+  --mat-checkbox-state-layer-size: 40px;
+  flex: none;
+  margin: -4px -11px;
+}
+
+.preset-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: #202124;
+
+  &[for] {
+    cursor: pointer;
+  }
+}
+
+.preset-version {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  color: #5f6368;
+  font-variant-numeric: tabular-nums;
+}
+
+.type-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background-color: #f4f6f8;
+  border: 1px solid #e4e8ee;
+  color: #444a52;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.type-chip-muted {
+  color: #5f6368;
+}
+
+.type-chip-warn {
+  background-color: #fffbeb;
+  border-color: #f2dca0;
+  color: #9a5700;
+}
+
+.meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #5f6368;
+}
+
+.meta-icon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+  line-height: 14px;
+}
+
+.preset-desc {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #5f6368;
+}
+
+.disabled-reason {
+  font-size: 12px;
+  line-height: 18px;
+  color: #5f6368;
+}
+
+.reason-icon {
+  font-size: 15px;
+  width: 15px;
+  height: 15px;
+  line-height: 15px;
+  color: #5f6368;
+  flex-shrink: 0;
+}
+
+.btn-icon {
+  font-size: 17px;
+  width: 17px;
+  height: 17px;
+  line-height: 17px;
+  margin-right: 2px;
+}
+
+.run-btn {
+  min-width: 78px;
+  height: 32px;
+  padding: 0 12px 0 9px;
+  border-radius: 8px;
+  border-color: #d5dae1;
+  color: #1a73e8;
+  background-color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 150ms ease, border-color 150ms ease,
+    color 150ms ease;
+
+  &:hover:not(:disabled) {
+    background-color: #f1f6fe;
+    border-color: #a8c7fa;
+    color: #1557b0;
+  }
+
+  &:disabled {
+    color: #9aa0a6;
+    border-color: #e8ecf0;
+    background-color: #fafbfc;
+  }
+}
+
+// Disabled-action tooltip wrapper is focusable for keyboard users.
+.action-tooltip {
+  display: inline-flex;
+  border-radius: 8px;
+
+  &:focus-visible {
+    outline: 2px solid #0b57d0;
+    outline-offset: 2px;
+  }
+}

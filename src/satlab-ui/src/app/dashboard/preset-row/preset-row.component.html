@@ -1,0 +1,115 @@
+<div class="preset-row flex items-center justify-between gap-4">
+  <mat-checkbox
+    *ngIf="showCheckbox"
+    [id]="checkboxId"
+    class="preset-select"
+    color="primary"
+    [checked]="selected"
+    (change)="onToggleSelect()"
+    [aria-label]="'Select ' + preset.displayName"
+    data-testid="preset-select-checkbox"
+  ></mat-checkbox>
+
+  <div class="min-w-0 flex-1">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <!-- Labels the selection checkbox, when shown, so clicking the title
+           toggles it. -->
+      <label
+        *ngIf="showCheckbox; else plainTitleTpl"
+        class="preset-title"
+        [for]="checkboxId + '-input'"
+        data-testid="preset-title"
+      >
+        {{ preset.displayName }}
+      </label>
+      <ng-template #plainTitleTpl>
+        <span class="preset-title" data-testid="preset-title">
+          {{ preset.displayName }}
+        </span>
+      </ng-template>
+      <span class="preset-version">v{{ preset.presetVersion }}</span>
+
+      <span
+        *ngIf="hasKnownTab"
+        class="type-chip"
+        data-testid="preset-type-chip"
+      >
+        {{ tabLabel }}
+      </span>
+
+      <span
+        *ngIf="!preset.signoffRequired"
+        class="type-chip type-chip-muted"
+        data-testid="optional-indicator"
+      >
+        Optional
+      </span>
+
+      <span
+        *ngIf="preset.singleDut"
+        class="meta-item"
+        matTooltip="Runs on a single selected DUT"
+        data-testid="single-dut-indicator"
+      >
+        <mat-icon class="meta-icon">devices</mat-icon>
+        1 DUT
+      </span>
+
+      <span
+        *ngIf="preset.overridden"
+        class="meta-item"
+        matTooltip="Preset flags include device-specific overrides for this assignment"
+        data-testid="overridden-indicator"
+      >
+        <mat-icon class="meta-icon">tune</mat-icon>
+        Overridden
+      </span>
+
+      <span
+        *ngIf="preset.testBuild === 'REQUIRED'"
+        class="type-chip type-chip-warn"
+        matTooltip="Requires specifying a test build ID at launch"
+        data-testid="test-build-required-chip"
+      >
+        Test build required
+      </span>
+    </div>
+
+    <p *ngIf="preset.description" class="preset-desc mt-1 mb-0">
+      {{ preset.description }}
+    </p>
+
+    <div
+      *ngIf="showRowDisabledReason"
+      class="disabled-reason mt-1.5 flex items-center gap-1.5"
+      data-testid="non-launchable-reason"
+    >
+      <mat-icon class="reason-icon">info_outline</mat-icon>
+      <span>{{ disabledReason }}</span>
+    </div>
+  </div>
+
+  <div *ngIf="!isUpcoming" class="shrink-0">
+    <!-- Disabled buttons cannot receive focus, so make the tooltip wrapper
+         focusable while disabled to expose the reason to keyboard users. -->
+    <span
+      [matTooltip]="disabledReason"
+      [matTooltipDisabled]="canLaunch"
+      [attr.tabindex]="canLaunch ? null : 0"
+      class="action-tooltip"
+      data-testid="run-preset-tooltip"
+    >
+      <button
+        mat-stroked-button
+        type="button"
+        class="run-btn"
+        [disabled]="!canLaunch"
+        (click)="onRunClick()"
+        data-testid="run-preset-btn"
+      >
+        <mat-icon class="btn-icon">play_arrow</mat-icon>
+        Run
+      </button>
+    </span>
+  </div>
+</div>
