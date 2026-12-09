@@ -5,6 +5,13 @@
 
 source /etc/satlab/satlab.conf
 
+# Apply firewall rules early before waiting for interfaces or pulling images.
+SATLAB_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "${SATLAB_SCRIPT_DIR}/satlab_firewall" ]; then
+    bash "${SATLAB_SCRIPT_DIR}/satlab_firewall" || \
+        echo "Error: Failed to apply Satlab firewall rules." >&2
+fi
+
 ##################################################################
 echo "Waiting for interface $INTERNAL_PORT_TO_DUTS to become available..."
 timeout=30
@@ -71,8 +78,17 @@ docker run --name dhcp -d \
     --log-dhcp
 
 # Set sharing between interfaces.
-iptables -w -t nat -A POSTROUTING -o "${EXTERNAL_PORT_TO_INTERNET}" -j MASQUERADE
-iptables -w -A FORWARD -i "${EXTERNAL_PORT_TO_INTERNET}" -o ${DHCPD_IFACE} -m state --state RELATED,ESTABLISHED -j ACCEPT
-iptables -w -A FORWARD -i ${DHCPD_IFACE} -o "${EXTERNAL_PORT_TO_INTERNET}" -j ACCEPT
+echo 1 > /proc/sys/net/ipv4/ip_forward
+if [ -n "${EXTERNAL_PORT_TO_INTERNET:-}" ] && [ -n "${DHCPD_IFACE:-}" ]; then
+    iptables -w 30 -t nat -C POSTROUTING -o "${EXTERNAL_PORT_TO_INTERNET}" -j MASQUERADE 2>/dev/null || \
+        iptables -w 30 -t nat -A POSTROUTING -o "${EXTERNAL_PORT_TO_INTERNET}" -j MASQUERADE
+    iptables -w 30 -C FORWARD -i "${EXTERNAL_PORT_TO_INTERNET}" -o "${DHCPD_IFACE}" \
+        -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
+        iptables -w 30 -A FORWARD -i "${EXTERNAL_PORT_TO_INTERNET}" -o "${DHCPD_IFACE}" \
+        -m state --state RELATED,ESTABLISHED -j ACCEPT
+    iptables -w 30 -C FORWARD -i "${DHCPD_IFACE}" -o "${EXTERNAL_PORT_TO_INTERNET}" \
+        -j ACCEPT 2>/dev/null || \
+        iptables -w 30 -A FORWARD -i "${DHCPD_IFACE}" -o "${EXTERNAL_PORT_TO_INTERNET}" -j ACCEPT
+fi
 ifconfig "${INTERNAL_PORT_TO_DUTS}" up
-iptables -w -P FORWARD ACCEPT
+iptables -w 30 -P FORWARD DROP

@@ -1,0 +1,225 @@
+#!/bin/bash
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
+# Atomically configures default-deny IPv4 and IPv6 iptables firewall rules for
+# Ubuntu Satlab hosts to block external and untrusted access to internal Satlab
+# services, Docker daemon ports, host_server, and compose container ports while
+# preserving SSH (22 -> satlab_remote_access, 2233 -> host sshd, including from
+# the internal DUT network), internal DUT-network UI/cacheserver/DHCP/DNS,
+# inter-container traffic, and DUT NAT.
+
+set -euo pipefail
+
+SATLAB_CONF_FILE="${SATLAB_CONF:-/etc/satlab/satlab.conf}"
+if [ -f "${SATLAB_CONF_FILE}" ]; then
+    # shellcheck source=/dev/null
+    source "${SATLAB_CONF_FILE}"
+fi
+
+EXT_IFACE="${EXTERNAL_PORT_TO_INTERNET:-}"
+INT_IFACE="${DHCPD_IFACE:-br0}"
+SERVER_ADDRESS="${SERVER_ADDRESS:-192.168.231.1}"
+SSH_PORT="${REMOTE_ACCESS_SSH_PORT:-22}"
+SATLAB_SUBNET="192.168.100.0/24"
+DOCKER0_SUBNET="172.17.0.0/16"
+
+if [ -z "${EXT_IFACE}" ]; then
+    echo "Warning: EXTERNAL_PORT_TO_INTERNET is not set; applying default-deny firewall rules." >&2
+fi
+
+echo "Configuring Satlab firewall rules (EXT=${EXT_IFACE:-unset}, INT=${INT_IFACE:-unset})..."
+
+# Ensure a jump to target chain exists once at position 1 of parent chain
+# without opening an unguarded gap on re-runs.
+ensure_chain_first() {
+    local cmd="$1" parent="$2" target="$3"
+    local rules first_rule count dup_num
+    rules="$("${cmd}" -w 30 -S "${parent}")"
+    first_rule="$(printf '%s\n' "${rules}" | sed -n '2p')"
+    count="$(printf '%s\n' "${rules}" | grep -cx -- "-A ${parent} -j ${target}" || true)"
+    if [ "${first_rule}" = "-A ${parent} -j ${target}" ] && [ "${count}" -eq 1 ]; then
+        return 0
+    fi
+    "${cmd}" -w 30 -I "${parent}" 1 -j "${target}"
+    while [ "$("${cmd}" -w 30 -S "${parent}" | grep -cx -- "-A ${parent} -j ${target}" || true)" -gt 1 ]; do
+        dup_num="$("${cmd}" -w 30 -L "${parent}" --line-numbers -n | awk -v t="${target}" '$1 ~ /^[0-9]+$/ && $1 > 1 && $2 == t { print $1; exit }')"
+        [ -n "${dup_num}" ] || break
+        "${cmd}" -w 30 -D "${parent}" "${dup_num}"
+    done
+}
+
+# --- IPv4 SATLAB-INPUT & DOCKER-USER (atomic single transaction) ---
+{
+    cat <<EOF
+*filter
+:FORWARD DROP [0:0]
+:SATLAB-INPUT - [0:0]
+:DOCKER-USER - [0:0]
+-F SATLAB-INPUT
+-F DOCKER-USER
+
+# IPv4 SATLAB-INPUT (default-deny allowlist):
+# Always allow established replies and loopback traffic.
+-A SATLAB-INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+-A SATLAB-INPUT -i lo -j RETURN
+
+# Allow Docker bridges to reach host_server (7002), cacheserver (8082), and
+# ICMP. Scope br-+ to default_satlab (${SATLAB_SUBNET}) so other compose bridges
+# (e.g. default_default) cannot reach host_server.
+# Allow Docker daemon TCP (2375/2376) only from docker0 (compose and
+# satlab_remote_access) and the specific default_satlab containers that require
+# Docker API access (drone .10 for nested servod/PARIS/Tast containers,
+# satlab_rpcserver .4, bols .8, satlab_remote_access .50); unprivileged
+# containers such as satlab-ui (.6) and envoy-proxy (.5) remain blocked.
+-A SATLAB-INPUT -i docker0 -p tcp --dport 2375 -j RETURN
+-A SATLAB-INPUT -i docker0 -p tcp --dport 2376 -j RETURN
+-A SATLAB-INPUT -i docker0 -p tcp --dport 7002 -j RETURN
+-A SATLAB-INPUT -i docker0 -p tcp --dport 8082 -j RETURN
+-A SATLAB-INPUT -i docker0 -p icmp -j RETURN
+-A SATLAB-INPUT -i docker0 -j DROP
+
+-A SATLAB-INPUT -i br-+ -s 192.168.100.4/32 -p tcp --dport 2375 -j RETURN
+-A SATLAB-INPUT -i br-+ -s 192.168.100.4/32 -p tcp --dport 2376 -j RETURN
+-A SATLAB-INPUT -i br-+ -s 192.168.100.8/32 -p tcp --dport 2375 -j RETURN
+-A SATLAB-INPUT -i br-+ -s 192.168.100.8/32 -p tcp --dport 2376 -j RETURN
+-A SATLAB-INPUT -i br-+ -s 192.168.100.10/32 -p tcp --dport 2375 -j RETURN
+-A SATLAB-INPUT -i br-+ -s 192.168.100.10/32 -p tcp --dport 2376 -j RETURN
+-A SATLAB-INPUT -i br-+ -s 192.168.100.50/32 -p tcp --dport 2375 -j RETURN
+-A SATLAB-INPUT -i br-+ -s 192.168.100.50/32 -p tcp --dport 2376 -j RETURN
+-A SATLAB-INPUT -i br-+ -s ${SATLAB_SUBNET} -p tcp --dport 7002 -j RETURN
+-A SATLAB-INPUT -i br-+ -s ${SATLAB_SUBNET} -p tcp --dport 8082 -j RETURN
+-A SATLAB-INPUT -i br-+ -s ${SATLAB_SUBNET} -p icmp -j RETURN
+-A SATLAB-INPUT -i br-+ -j DROP
+EOF
+
+    # Allow internal DUT bridge (br0) access to DHCP, DNS, HTTP UI, cacheserver,
+    # SSH (both satlab_remote_access and host sshd on 192.168.231.1), and ICMP.
+    if [ -n "${INT_IFACE}" ]; then
+        cat <<EOF
+-A SATLAB-INPUT -i ${INT_IFACE} -p udp --dport 67 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p udp --dport 53 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 53 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 80 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 6001 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 8082 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport ${SSH_PORT} -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 2233 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p icmp -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -j DROP
+EOF
+    fi
+
+    cat <<EOF
+# Drop wireless interfaces and external probes targeting the internal gateway
+# or default_satlab subnet (mitigates loose rp_filter=2 on Ubuntu).
+-A SATLAB-INPUT -i wl+ -j DROP
+-A SATLAB-INPUT -d ${SERVER_ADDRESS} -j DROP
+-A SATLAB-INPUT -d ${SATLAB_SUBNET} -j DROP
+
+# Allow only SSH, DHCPv4 client renewals, and ICMP from external interfaces.
+# Everything else (host daemons, future Docker ports, UDP/avahi, etc.) is dropped.
+-A SATLAB-INPUT -p tcp --dport 2233 -j RETURN
+-A SATLAB-INPUT -p tcp --dport ${SSH_PORT} -j RETURN
+-A SATLAB-INPUT -p udp --dport 68 -j RETURN
+-A SATLAB-INPUT -p icmp -j RETURN
+-A SATLAB-INPUT -j DROP
+
+# IPv4 DOCKER-USER (FORWARD chain allowlist):
+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+-A DOCKER-USER -i wl+ -j DROP
+EOF
+
+    # Allowlist forwarded traffic targeting default_satlab (192.168.100.0/24).
+    if [ -n "${INT_IFACE}" ]; then
+        cat <<EOF
+-A DOCKER-USER -i ${INT_IFACE} -d ${SATLAB_SUBNET} -p tcp --dport 6001 -j RETURN
+-A DOCKER-USER -i ${INT_IFACE} -d ${SATLAB_SUBNET} -p tcp --dport 8082 -j RETURN
+EOF
+    fi
+
+    cat <<EOF
+-A DOCKER-USER -i br-+ -s ${SATLAB_SUBNET} -d ${SATLAB_SUBNET} -j RETURN
+-A DOCKER-USER -i docker0 -d ${SATLAB_SUBNET} -p tcp --dport 1485 -j RETURN
+-A DOCKER-USER -i docker0 -d ${SATLAB_SUBNET} -p tcp --dport 8082 -j RETURN
+-A DOCKER-USER -i docker0 -d ${SATLAB_SUBNET} -p tcp --dport 8300 -j RETURN
+-A DOCKER-USER -i docker0 -d ${SATLAB_SUBNET} -p tcp --dport 9000 -j RETURN
+-A DOCKER-USER -i docker0 -d ${SATLAB_SUBNET} -p tcp --dport 9100 -j RETURN
+-A DOCKER-USER -d ${SATLAB_SUBNET} -j DROP
+
+# Allow SSH DNAT to satlab_remote_access (docker0:2222) and outbound forwarding
+# from the internal DUT bridge and Docker bridges; drop all other new forwards
+# (protects against external peers, extra NICs, or unset EXT_IFACE).
+-A DOCKER-USER -d ${DOCKER0_SUBNET} -p tcp --dport 2222 -j RETURN
+EOF
+
+    if [ -n "${INT_IFACE}" ]; then
+        echo "-A DOCKER-USER -i ${INT_IFACE} -j RETURN"
+    fi
+
+    cat <<EOF
+-A DOCKER-USER -i docker0 -j RETURN
+-A DOCKER-USER -i br-+ -j RETURN
+-A DOCKER-USER -j DROP
+COMMIT
+EOF
+} | iptables-restore --noflush
+
+ensure_chain_first iptables INPUT SATLAB-INPUT
+ensure_chain_first iptables FORWARD DOCKER-USER
+
+# --- IPv6 SATLAB-INPUT & DOCKER-USER (atomic single transaction) ---
+# Default-deny on IPv6 protects dual-stack host daemons and all current/future
+# IPv6 docker-proxy sockets ([::]:*). Probe live usability first so disabled
+# IPv6 never fails boot.
+if command -v ip6tables >/dev/null 2>&1 && \
+    command -v ip6tables-restore >/dev/null 2>&1 && \
+    ip6tables -w 30 -L INPUT -n >/dev/null 2>&1; then
+    {
+        cat <<EOF
+*filter
+:FORWARD DROP [0:0]
+:SATLAB-INPUT - [0:0]
+:DOCKER-USER - [0:0]
+-F SATLAB-INPUT
+-F DOCKER-USER
+
+# IPv6 SATLAB-INPUT (default-deny allowlist):
+-A SATLAB-INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+-A SATLAB-INPUT -i lo -j RETURN
+-A SATLAB-INPUT -i wl+ -j DROP
+# ICMPv6 is required for NDP (NS/NA), Router Advertisements, and PMTU discovery.
+-A SATLAB-INPUT -p ipv6-icmp -j RETURN
+# DHCPv6 client renewals on external interface.
+-A SATLAB-INPUT -p udp --dport 546 -j RETURN
+# Allow host SSH (2233) and satlab_remote_access SSH (${SSH_PORT} via IPv6 docker-proxy).
+-A SATLAB-INPUT -p tcp --dport 2233 -j RETURN
+-A SATLAB-INPUT -p tcp --dport ${SSH_PORT} -j RETURN
+EOF
+
+        if [ -n "${INT_IFACE}" ]; then
+            cat <<EOF
+-A SATLAB-INPUT -i ${INT_IFACE} -p udp --dport 53 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 53 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 80 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 6001 -j RETURN
+-A SATLAB-INPUT -i ${INT_IFACE} -p tcp --dport 8082 -j RETURN
+EOF
+        fi
+
+        cat <<EOF
+-A SATLAB-INPUT -j DROP
+
+# IPv6 DOCKER-USER (default-deny; IPv6 forwarding is disabled on Satlab).
+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+-A DOCKER-USER -j DROP
+COMMIT
+EOF
+    } | ip6tables-restore --noflush
+
+    ensure_chain_first ip6tables INPUT SATLAB-INPUT
+    ensure_chain_first ip6tables FORWARD DOCKER-USER
+else
+    echo "ip6tables unavailable; skipping IPv6 firewall rules."
+fi

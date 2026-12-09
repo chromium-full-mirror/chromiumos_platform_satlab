@@ -178,6 +178,10 @@ if [[ "${confirm,,}" == "y" || "${confirm,,}" == "yes" ]]; then
     # Compare the saved values with what we intended to write
     if [[ "$saved_external_port" == "$new_external_port" && "$saved_internal_port" == "$new_internal_port" ]]; then
         echo -e "${C_GREEN}Configuration saved and verified successfully in $CONFIG!${C_NC}"
+        firewall_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/satlab_firewall"
+        if [[ -f "$firewall_script" ]]; then
+            bash "$firewall_script" || echo -e "${C_YELLOW}Warning: Failed to re-apply firewall rules.${C_NC}"
+        fi
     else
         echo -e "${C_RED}Error: Failed to save changes to $CONFIG. Please check permissions and file contents.${C_NC}"
     fi

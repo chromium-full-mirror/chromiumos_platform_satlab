@@ -41,3 +41,10 @@ if [ -d "$STAGING_DIR" ] && [ "$(ls -A "$STAGING_DIR")" ]; then
     rm -rf "$STAGING_DIR"
     echo "Staged scripts applied successfully."
 fi
+
+# Apply firewall rules on boot before network interfaces, docker.service, and
+# satlab-host-server start so sensitive ports are never exposed during startup.
+if [ -f "${TARGET_DIR}/satlab_firewall" ]; then
+    bash "${TARGET_DIR}/satlab_firewall" || \
+        echo "Warning: Early firewall setup failed; satlab_network will retry."
+fi
