@@ -1,0 +1,447 @@
+import {TestBed} from '@angular/core/testing';
+import {Timestamp} from 'google-protobuf/google/protobuf/timestamp_pb';
+import {
+  ILaunchAssignmentPresetsParams,
+  ILaunchPresetParams,
+} from '../models/presets';
+import {
+  LAUNCH_PRESET_RPC_TIMEOUT_MS,
+  PRESETS_RPC_TIMEOUT_MS,
+  RUN_ALL_RPC_TIMEOUT_MS,
+  SatlabRpcService,
+  deadlineMetadata,
+} from './satlab-rpc.service';
+import {
+  AssignmentView,
+  GetDevicePresetsRequest,
+  GetDevicePresetsResponse,
+  LaunchAssignmentPresetsRequest,
+  LaunchAssignmentPresetsResponse,
+  LaunchPresetRequest,
+  LaunchPresetResponse,
+  PresetView,
+} from './satlabrpc_pb';
+
+type Metadata = {[key: string]: string};
+
+interface PresetsClientSpy {
+  getDevicePresets: jasmine.Spy<
+    (
+      req: GetDevicePresetsRequest,
+      metadata: Metadata
+    ) => Promise<GetDevicePresetsResponse>
+  >;
+  launchPreset: jasmine.Spy<
+    (
+      req: LaunchPresetRequest,
+      metadata: Metadata
+    ) => Promise<LaunchPresetResponse>
+  >;
+  launchAssignmentPresets: jasmine.Spy<
+    (
+      req: LaunchAssignmentPresetsRequest,
+      metadata: Metadata
+    ) => Promise<LaunchAssignmentPresetsResponse>
+  >;
+}
+
+const NOW_MS = 1_700_000_000_000;
+
+describe('SatlabRpcService presets RPCs', () => {
+  let service: SatlabRpcService;
+  let client: PresetsClientSpy;
+
+  beforeEach(() => {
+    jasmine.clock().install();
+    jasmine.clock().mockDate(new Date(NOW_MS));
+
+    TestBed.configureTestingModule({providers: [SatlabRpcService]});
+    service = TestBed.inject(SatlabRpcService);
+    client = jasmine.createSpyObj<PresetsClientSpy>('client', [
+      'getDevicePresets',
+      'launchPreset',
+      'launchAssignmentPresets',
+    ]);
+    (service as unknown as {client: unknown}).client = client;
+  });
+
+  afterEach(() => {
+    jasmine.clock().uninstall();
+  });
+
+  describe('timeout constants and deadlineMetadata', () => {
+    it('exposes the expected timeouts', () => {
+      expect(PRESETS_RPC_TIMEOUT_MS).toBe(60_000);
+      expect(LAUNCH_PRESET_RPC_TIMEOUT_MS).toBe(300_000);
+      expect(RUN_ALL_RPC_TIMEOUT_MS).toBe(300_000);
+    });
+
+    it('builds an absolute stringified deadline from Date.now()', () => {
+      expect(deadlineMetadata(1234)).toEqual({
+        deadline: String(NOW_MS + 1234),
+      });
+      expect(deadlineMetadata(0)).toEqual({deadline: String(NOW_MS)});
+    });
+  });
+
+  describe('getDevicePresets', () => {
+    beforeEach(() => {
+      client.getDevicePresets.and.resolveTo(new GetDevicePresetsResponse());
+    });
+
+    it('defaults forceRefresh to false', async () => {
+      await service.getDevicePresets();
+
+      expect(client.getDevicePresets).toHaveBeenCalledTimes(1);
+      const [req] = client.getDevicePresets.calls.mostRecent().args;
+      expect(req).toBeInstanceOf(GetDevicePresetsRequest);
+      expect(req.getForceRefresh()).toBeFalse();
+    });
+
+    it('passes forceRefresh=true through', async () => {
+      await service.getDevicePresets(true);
+
+      const [req] = client.getDevicePresets.calls.mostRecent().args;
+      expect(req.getForceRefresh()).toBeTrue();
+    });
+
+    it('sends a PRESETS_RPC_TIMEOUT_MS deadline', async () => {
+      await service.getDevicePresets();
+
+      const [, metadata] = client.getDevicePresets.calls.mostRecent().args;
+      expect(metadata).toEqual({
+        deadline: String(NOW_MS + PRESETS_RPC_TIMEOUT_MS),
+      });
+    });
+
+    it('computes the deadline at call time', async () => {
+      jasmine.clock().mockDate(new Date(NOW_MS + 5_000));
+      await service.getDevicePresets();
+
+      const [, metadata] = client.getDevicePresets.calls.mostRecent().args;
+      expect(metadata.deadline).toBe(
+        String(NOW_MS + 5_000 + PRESETS_RPC_TIMEOUT_MS)
+      );
+    });
+
+    it('maps the response proto', async () => {
+      const updated = new Date('2026-12-01T10:00:00Z');
+      client.getDevicePresets.and.resolveTo(
+        new GetDevicePresetsResponse()
+          .setStale(true)
+          .setLastUpdatedTime(Timestamp.fromDate(updated))
+          .setAssignmentsList([
+            new AssignmentView()
+              .setAssignmentId('a-1')
+              .setState('ACTIVE')
+              .setBoard('brya')
+              .setModel('vell')
+              .setPresetsList([
+                new PresetView()
+                  .setPresetId('p-1')
+                  .setTab(PresetView.Tab.LABQUAL)
+                  .setTestBuild(PresetView.TestBuild.REQUIRED)
+                  .setRequiresOsBuild(true),
+              ]),
+          ])
+      );
+
+      const result = await service.getDevicePresets();
+
+      expect(result.stale).toBeTrue();
+      expect(result.lastUpdatedTime?.getTime()).toBe(updated.getTime());
+      expect(result.assignments.length).toBe(1);
+      expect(result.assignments[0].assignmentId).toBe('a-1');
+      expect(result.assignments[0].board).toBe('brya');
+      expect(result.assignments[0].presets[0]).toEqual(
+        jasmine.objectContaining({
+          presetId: 'p-1',
+          tab: 'LABQUAL',
+          testBuild: 'REQUIRED',
+          requiresOsBuild: true,
+        })
+      );
+    });
+
+    it('maps an empty response', async () => {
+      expect(await service.getDevicePresets()).toEqual({
+        assignments: [],
+        lastUpdatedTime: null,
+        stale: false,
+      });
+    });
+
+    it('propagates RPC rejections', async () => {
+      client.getDevicePresets.and.rejectWith(new Error('unavailable'));
+
+      await expectAsync(service.getDevicePresets()).toBeRejectedWithError(
+        'unavailable'
+      );
+    });
+  });
+
+  describe('launchPreset', () => {
+    const minimal: ILaunchPresetParams = {
+      assignmentId: 'a-1',
+      presetId: 'p-1',
+    };
+
+    beforeEach(() => {
+      client.launchPreset.and.resolveTo(new LaunchPresetResponse());
+    });
+
+    function lastRequest(): LaunchPresetRequest {
+      return client.launchPreset.calls.mostRecent().args[0];
+    }
+
+    it('defaults optional fields for a minimal request', async () => {
+      await service.launchPreset(minimal);
+
+      const req = lastRequest();
+      expect(req).toBeInstanceOf(LaunchPresetRequest);
+      expect(req.getAssignmentId()).toBe('a-1');
+      expect(req.getPresetId()).toBe('p-1');
+      expect(req.getOsBuild()).toBe('');
+      expect(req.getDutHostname()).toBe('');
+      expect(req.getTestBuild()).toBe('');
+      expect(req.getPool()).toBe('');
+      expect(req.getConfirmSupplemental()).toBeFalse();
+    });
+
+    it('sets every provided field', async () => {
+      await service.launchPreset({
+        assignmentId: 'a-2',
+        presetId: 'p-2',
+        osBuild: '15200215',
+        dutHostname: 'dut-1',
+        testBuild: 'R120-1234.0.0',
+        pool: 'partner-pool',
+        confirmSupplemental: true,
+      });
+
+      const req = lastRequest();
+      expect(req.getAssignmentId()).toBe('a-2');
+      expect(req.getPresetId()).toBe('p-2');
+      expect(req.getOsBuild()).toBe('15200215');
+      expect(req.getDutHostname()).toBe('dut-1');
+      expect(req.getTestBuild()).toBe('R120-1234.0.0');
+      expect(req.getPool()).toBe('partner-pool');
+      expect(req.getConfirmSupplemental()).toBeTrue();
+    });
+
+    it('maps undefined dutHostname to an empty string', async () => {
+      await service.launchPreset({...minimal, dutHostname: undefined});
+
+      expect(lastRequest().getDutHostname()).toBe('');
+    });
+
+    it('coerces confirmSupplemental to a boolean', async () => {
+      const cases: ReadonlyArray<[unknown, boolean]> = [
+        [undefined, false],
+        [null, false],
+        [false, false],
+        [0, false],
+        [true, true],
+        [1, true],
+      ];
+      for (const [input, expected] of cases) {
+        await service.launchPreset({
+          ...minimal,
+          confirmSupplemental: input as boolean,
+        });
+        expect(lastRequest().getConfirmSupplemental())
+          .withContext(String(input))
+          .toBe(expected);
+      }
+    });
+
+    it('always sends a fixed LAUNCH_PRESET_RPC_TIMEOUT_MS deadline', async () => {
+      await service.launchPreset(minimal);
+
+      const [, metadata] = client.launchPreset.calls.mostRecent().args;
+      expect(metadata).toEqual({
+        deadline: String(NOW_MS + LAUNCH_PRESET_RPC_TIMEOUT_MS),
+      });
+
+      await service.launchPreset({
+        ...minimal,
+        dutHostname: 'dut-1',
+      });
+      const [, labqualMeta] = client.launchPreset.calls.mostRecent().args;
+      expect(labqualMeta).toEqual({
+        deadline: String(NOW_MS + LAUNCH_PRESET_RPC_TIMEOUT_MS),
+      });
+    });
+
+    it('maps the response proto', async () => {
+      client.launchPreset.and.resolveTo(
+        new LaunchPresetResponse()
+          .setPresetId('p-1')
+          .setBuildLinksList(['https://ci.chromium.org/ui/b/1'])
+          .setCliPreview('satlab run -suite cts')
+      );
+
+      expect(await service.launchPreset(minimal)).toEqual({
+        presetId: 'p-1',
+        buildLinks: ['https://ci.chromium.org/ui/b/1'],
+        cliPreview: 'satlab run -suite cts',
+      });
+    });
+
+    it('propagates RPC rejections', async () => {
+      client.launchPreset.and.rejectWith(new Error('launch failed'));
+
+      await expectAsync(service.launchPreset(minimal)).toBeRejectedWithError(
+        'launch failed'
+      );
+    });
+  });
+
+  describe('launchAssignmentPresets', () => {
+    const minimal: ILaunchAssignmentPresetsParams = {assignmentId: 'a-1'};
+
+    beforeEach(() => {
+      client.launchAssignmentPresets.and.resolveTo(
+        new LaunchAssignmentPresetsResponse()
+      );
+    });
+
+    function lastRequest(): LaunchAssignmentPresetsRequest {
+      return client.launchAssignmentPresets.calls.mostRecent().args[0];
+    }
+
+    it('defaults selection to ALL and optional fields to empty', async () => {
+      await service.launchAssignmentPresets(minimal);
+
+      const req = lastRequest();
+      expect(req).toBeInstanceOf(LaunchAssignmentPresetsRequest);
+      expect(req.getAssignmentId()).toBe('a-1');
+      expect(req.getSelection()).toBe(
+        LaunchAssignmentPresetsRequest.Selection.ALL
+      );
+      expect(req.getOsBuild()).toBe('');
+      expect(req.getPool()).toBe('');
+      expect(req.getConfirmSupplemental()).toBeFalse();
+      expect(req.getPresetIdsList()).toEqual([]);
+    });
+
+    it('maps undefined presetIds to an empty list', async () => {
+      await service.launchAssignmentPresets({...minimal, presetIds: undefined});
+
+      expect(lastRequest().getPresetIdsList()).toEqual([]);
+    });
+
+    it('sends an explicit presetIds subset in order', async () => {
+      await service.launchAssignmentPresets({
+        ...minimal,
+        presetIds: ['p-3', 'p-1'],
+      });
+
+      expect(lastRequest().getPresetIdsList()).toEqual(['p-3', 'p-1']);
+    });
+
+    it('defensively copies presetIds', async () => {
+      const presetIds = ['p-1'];
+      await service.launchAssignmentPresets({...minimal, presetIds});
+
+      presetIds.push('p-2');
+      presetIds[0] = 'mutated';
+
+      expect(lastRequest().getPresetIdsList()).toEqual(['p-1']);
+    });
+
+    it('maps explicit ALL selection', async () => {
+      await service.launchAssignmentPresets({...minimal, selection: 'ALL'});
+
+      expect(lastRequest().getSelection()).toBe(
+        LaunchAssignmentPresetsRequest.Selection.ALL
+      );
+    });
+
+    it('sets every provided field including PENDING_AND_INCOMPLETE', async () => {
+      await service.launchAssignmentPresets({
+        assignmentId: 'a-2',
+        selection: 'PENDING_AND_INCOMPLETE',
+        osBuild: '15200215',
+        confirmSupplemental: true,
+        pool: 'partner-pool',
+        presetIds: ['p-1', 'p-2'],
+      });
+
+      const req = lastRequest();
+      expect(req.getAssignmentId()).toBe('a-2');
+      expect(req.getSelection()).toBe(
+        LaunchAssignmentPresetsRequest.Selection.PENDING_AND_INCOMPLETE
+      );
+      expect(req.getOsBuild()).toBe('15200215');
+      expect(req.getConfirmSupplemental()).toBeTrue();
+      expect(req.getPool()).toBe('partner-pool');
+      expect(req.getPresetIdsList()).toEqual(['p-1', 'p-2']);
+    });
+
+    it('coerces confirmSupplemental to a boolean', async () => {
+      const cases: ReadonlyArray<[unknown, boolean]> = [
+        [undefined, false],
+        [null, false],
+        ['', false],
+        [true, true],
+        ['yes', true],
+      ];
+      for (const [input, expected] of cases) {
+        await service.launchAssignmentPresets({
+          ...minimal,
+          confirmSupplemental: input as boolean,
+        });
+        expect(lastRequest().getConfirmSupplemental())
+          .withContext(String(input))
+          .toBe(expected);
+      }
+    });
+
+    it('sends a RUN_ALL_RPC_TIMEOUT_MS deadline', async () => {
+      await service.launchAssignmentPresets(minimal);
+
+      const [, metadata] =
+        client.launchAssignmentPresets.calls.mostRecent().args;
+      expect(metadata).toEqual({
+        deadline: String(NOW_MS + RUN_ALL_RPC_TIMEOUT_MS),
+      });
+    });
+
+    it('maps the response proto', async () => {
+      client.launchAssignmentPresets.and.resolveTo(
+        new LaunchAssignmentPresetsResponse()
+          .setResultsList([
+            new LaunchPresetResponse()
+              .setPresetId('p-1')
+              .setBuildLinksList(['https://ci.chromium.org/ui/b/1'])
+              .setCliPreview('satlab run'),
+          ])
+          .setErrorsList(['p-2: pool empty'])
+          .setSkippedPresetIdsList(['p-labqual'])
+      );
+
+      expect(await service.launchAssignmentPresets(minimal)).toEqual({
+        results: [
+          {
+            presetId: 'p-1',
+            buildLinks: ['https://ci.chromium.org/ui/b/1'],
+            cliPreview: 'satlab run',
+          },
+        ],
+        errors: ['p-2: pool empty'],
+        skippedPresetIds: ['p-labqual'],
+      });
+    });
+
+    it('propagates RPC rejections', async () => {
+      client.launchAssignmentPresets.and.rejectWith(
+        new Error('deadline exceeded')
+      );
+
+      await expectAsync(
+        service.launchAssignmentPresets(minimal)
+      ).toBeRejectedWithError('deadline exceeded');
+    });
+  });
+});

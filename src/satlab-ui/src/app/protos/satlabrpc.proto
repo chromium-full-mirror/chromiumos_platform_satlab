@@ -108,6 +108,47 @@ service SatlabRpcService {
   rpc TaskBuildLink(TaskBuildLinkRequest) returns (TaskBuildLinkResponse);
   // Jobs operation
   rpc AbortJobs (AbortJobsRequest) returns (AbortJobsResponse);
+
+  // Presets dashboard
+  //
+  // Status codes:
+  // - INVALID_ARGUMENT: nil request.
+  // - FAILED_PRECONDITION: the presets engine or a host service the preset
+  //   needs is not available on this host (e.g. missing credentials).
+  // - UNAVAILABLE: assignments could not be fetched and no cached copy is
+  //   available.
+  // - CANCELLED / DEADLINE_EXCEEDED: caller context cancelled or timed out.
+  // - INTERNAL: unexpected internal failure.
+  rpc GetDevicePresets(GetDevicePresetsRequest)
+      returns (GetDevicePresetsResponse);
+  // Status codes:
+  // - INVALID_ARGUMENT: nil request or invalid request parameter (missing,
+  //   unexpected, or malformed dut_hostname, missing or invalid pool, missing
+  //   or invalid os_build (an Android build ID), missing, unexpected or invalid
+  //   test_build, unknown DUT, DUT device mismatch, or invalid run flags).
+  // - NOT_FOUND: assignment_id or preset_id not found.
+  // - FAILED_PRECONDITION: preset not launchable, violates flag policy, the
+  //   presets engine or a host service the preset needs is not available on
+  //   this host, or COMPLETED assignment without confirm_supplemental
+  //   ("supplemental confirmation required").
+  // - UNAVAILABLE: assignments could not be fetched and no cached copy is
+  //   available.
+  // - CANCELLED / DEADLINE_EXCEEDED: caller context cancelled or timed out.
+  // - INTERNAL: unexpected internal failure.
+  rpc LaunchPreset(LaunchPresetRequest) returns (LaunchPresetResponse);
+  // Status codes:
+  // - INVALID_ARGUMENT: nil request, unsupported selection, or missing or
+  //   invalid pool when at least one eligible preset would launch.
+  // - NOT_FOUND: assignment_id not found.
+  // - FAILED_PRECONDITION: the presets engine or a host service the preset
+  //   needs is not available on this host, or COMPLETED assignment without
+  //   confirm_supplemental ("supplemental confirmation required").
+  // - UNAVAILABLE: assignments could not be fetched and no cached copy is
+  //   available.
+  // - CANCELLED / DEADLINE_EXCEEDED: caller context cancelled or timed out.
+  // - INTERNAL: unexpected internal failure.
+  rpc LaunchAssignmentPresets(LaunchAssignmentPresetsRequest)
+      returns (LaunchAssignmentPresetsResponse);
 }
 
 message ListBuildTargetsRequest {
@@ -1951,4 +1992,168 @@ message SetFeatureFlagsRequest {
 // NEXT_TAG = 2
 message SetFeatureFlagsResponse {
   bool chromestop_features = 1;
+}
+
+// NEXT_TAG = 2
+message GetDevicePresetsRequest {
+  // Bypass the 2-minute in-memory cache and fetch fresh assignments.
+  bool force_refresh = 1;
+}
+
+// NEXT_TAG = 4
+message GetDevicePresetsResponse {
+  // Preset assignments matching the DUTs attached to this Satlab host.
+  repeated AssignmentView assignments = 1;
+  // Timestamp of the last successful fetch from MoblabAPI.
+  google.protobuf.Timestamp last_updated_time = 2;
+  // True if the last fetch failed and the host is serving a cached copy.
+  bool stale = 3;
+}
+
+// Host view of one PresetAssignment for a device (board and model).
+// Built on the host from the cached MoblabAPI response.
+// NEXT_TAG = 9
+message AssignmentView {
+  // Assignment ID (the last segment of PresetAssignment.name).
+  string assignment_id = 1;
+  // Checklist title.
+  string display_name = 2;
+  // Assignment lifecycle state (e.g. "ACTIVE", "UPCOMING", "COMPLETED").
+  // Preserved as a string so unknown future states degrade safely.
+  string state = 3;
+  string board = 4;
+  string model = 5;
+  // Current cycle number, starting at 1.
+  int32 cycle = 6;
+  // Recommended OS build ID for the current cycle; empty if entered at launch.
+  string os_build = 7;
+  // Presets in checklist order.
+  repeated PresetView presets = 8;
+}
+
+// Host view of one AssignedPreset, derived from public MoblabAPI fields only.
+// NEXT_TAG = 13
+message PresetView {
+  // NEXT_TAG = 6
+  enum Tab {
+    TAB_UNSPECIFIED = 0;
+    SUITE = 1;
+    TEST = 2;
+    TESTPLAN = 3;
+    AVL = 4;
+    LABQUAL = 5;
+  }
+
+  // NEXT_TAG = 4
+  enum TestBuild {
+    TEST_BUILD_UNSPECIFIED = 0;
+    NONE = 1;
+    OPTIONAL = 2;
+    REQUIRED = 3;
+  }
+
+  string preset_id = 1;
+  int32 preset_version = 2;
+  string display_name = 3;
+  string description = 4;
+  bool signoff_required = 5;
+  bool overridden = 6;
+  // False if the assignment state is not ACTIVE or COMPLETED, the OS type,
+  // launch member, or DUT selection is unknown, or a flag or flag combination
+  // fails validation.
+  bool launchable = 7;
+  // Derived UI tab: labqual -> LABQUAL; flags has "testplan" -> AVL if
+  // SINGLE_DUT else TESTPLAN; flags has "test-name-includes" -> TEST;
+  // else SUITE.
+  Tab tab = 8;
+  // True when dut_selection is SINGLE_DUT.
+  bool single_dut = 9;
+  // REQUIRED: os_target empty and no "test-branch" flag. OPTIONAL: os_target
+  // set, no "test-branch" or "test-arch" flag, and Satlab detects an xTS suite.
+  // Otherwise NONE.
+  TestBuild test_build = 10;
+  // True when every flag in the preset has a field in the native tab's form.
+  bool customizable = 11;
+  // True when launching this preset requires an OS build (satlab_run presets
+  // with a non-empty os_target and skip-provisioning unset/false). False for
+  // skip-provisioning presets and LabQual (where os_build is optional).
+  bool requires_os_build = 12;
+}
+
+// NEXT_TAG = 8
+message LaunchPresetRequest {
+  string assignment_id = 1;
+  string preset_id = 2;
+  // Optional OS build override; empty uses the assignment cycle's os_build.
+  string os_build = 3;
+  // Required for LABQUAL and SINGLE_DUT presets (exactly one DUT per call);
+  // must be empty for POOL presets. To run on several DUTs, call LaunchPreset
+  // once per DUT.
+  string dut_hostname = 4;
+  // Required if PresetView.test_build is REQUIRED, allowed if OPTIONAL.
+  // Android build ID or Google Drive file ID.
+  string test_build = 5;
+  // Required target DUT pool for satlab_run presets (both POOL and
+  // SINGLE_DUT). Unused for LABQUAL.
+  string pool = 6;
+  // Must be true to launch against a COMPLETED assignment (supplemental run).
+  bool confirm_supplemental = 7;
+}
+
+// NEXT_TAG = 4
+message LaunchPresetResponse {
+  repeated string build_links = 1;
+  // Human-readable CLI preview (`satlab run ...` or `shivas labqual ...`)
+  // representing the launch parameters.
+  string cli_preview = 2;
+  // ID of the launched preset (identifies each item in
+  // LaunchAssignmentPresetsResponse.results).
+  string preset_id = 3;
+}
+
+// Runs eligible presets of one assignment ("Run all", an explicit subset
+// selected from the checklist via `preset_ids`, or in Phase 2 "Run pending
+// and incomplete").
+// NEXT_TAG = 7
+message LaunchAssignmentPresetsRequest {
+  // NEXT_TAG = 3
+  enum Selection {
+    // Treated as ALL in Phase 1.
+    SELECTION_UNSPECIFIED = 0;
+    ALL = 1;
+    // Phase 2: launch presets whose status is PENDING or INCOMPLETE.
+    // Rejected in Phase 1 regardless of `preset_ids`.
+    PENDING_AND_INCOMPLETE = 2;
+  }
+
+  string assignment_id = 1;
+  // Selection policy when `preset_ids` is empty (SELECTION_UNSPECIFIED
+  // defaults to ALL). Still validated when `preset_ids` is non-empty:
+  // PENDING_AND_INCOMPLETE is rejected in Phase 1.
+  Selection selection = 2;
+  // Optional OS build override; empty uses the assignment cycle's os_build.
+  string os_build = 3;
+  // Must be true to launch against a COMPLETED assignment (supplemental run).
+  bool confirm_supplemental = 4;
+  // Target DUT pool for eligible pool-based presets. Required when at least
+  // one eligible preset would launch.
+  string pool = 5;
+  // Optional explicit subset of preset_ids to launch. When non-empty, only
+  // presets in this list are considered (in checklist order, deduplicated);
+  // unknown IDs are reported in errors, and non-bulk-eligible selected IDs are
+  // reported in skipped_preset_ids. When empty, `selection` applies.
+  repeated string preset_ids = 6;
+}
+
+// NEXT_TAG = 4
+message LaunchAssignmentPresetsResponse {
+  // One result per successfully launched preset (launched at most 4 at a time).
+  repeated LaunchPresetResponse results = 1;
+  // Per-preset failures formatted as "<preset_id>: <reason>" (includes launch
+  // errors, unknown requested preset_ids, and duplicate checklist preset_ids);
+  // other eligible presets still launch.
+  repeated string errors = 2;
+  // Presets that must be launched individually (LabQual, SINGLE_DUT,
+  // test_build == REQUIRED) or are not launchable.
+  repeated string skipped_preset_ids = 3;
 }

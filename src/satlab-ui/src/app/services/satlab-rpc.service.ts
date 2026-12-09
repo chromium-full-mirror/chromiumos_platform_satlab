@@ -19,6 +19,19 @@ import {
   RequestStateQuery,
 } from '../models/job';
 import {
+  IDevicePresetsResponse,
+  ILaunchAssignmentPresetsParams,
+  ILaunchAssignmentPresetsResult,
+  ILaunchPresetParams,
+  ILaunchPresetResult,
+} from '../models/presets';
+import {
+  toDevicePresetsResponse,
+  toLaunchAssignmentPresetsResult,
+  toLaunchPresetResult,
+  toProtoSelection,
+} from './presets-proto-mapper';
+import {
   IBuildSelectFields,
   ICustomSettings,
   IPVSFields,
@@ -104,6 +117,9 @@ import {
   PrepareDutForDogfoodResponse,
   FeatureFlagsRequest,
   SetFeatureFlagsRequest,
+  GetDevicePresetsRequest,
+  LaunchAssignmentPresetsRequest,
+  LaunchPresetRequest,
 } from './satlabrpc_pb';
 import {Injectable} from '@angular/core';
 import {
@@ -125,6 +141,34 @@ import {isCustomBuild} from 'app/utils/validators';
 import {Timestamp} from 'google-protobuf/google/protobuf/timestamp_pb';
 import {Moment} from 'moment';
 import {from, map, of, switchMap} from 'rxjs';
+
+/**
+ * Deadline for preset queries (`GetDevicePresets`).
+ */
+export const PRESETS_RPC_TIMEOUT_MS = 60_000;
+
+/**
+ * Fixed deadline for preset launches (`LaunchPreset`). LabQual launches can
+ * stage partner firmware for the target DUT (up to ~245s worst case), so give
+ * every call headroom well beyond Envoy's default route timeout.
+ */
+export const LAUNCH_PRESET_RPC_TIMEOUT_MS = 300_000;
+
+/**
+ * Deadline for "Run all", which force-refreshes and then runs N presets with
+ * bounded concurrency on the server.
+ */
+export const RUN_ALL_RPC_TIMEOUT_MS = 300_000;
+
+/**
+ * Builds gRPC-Web call metadata carrying an absolute deadline. grpc-web turns
+ * `deadline` into a `grpc-timeout` request header for the server/proxy AND
+ * arms a client-side XHR timeout, so a hung proxy or server can never leave
+ * the UI waiting forever; the call then fails with DEADLINE_EXCEEDED.
+ */
+export function deadlineMetadata(timeoutMs: number): grpcWeb.Metadata {
+  return {deadline: String(Date.now() + timeoutMs)};
+}
 
 @Injectable({
   providedIn: 'root',
@@ -1400,6 +1444,52 @@ export class SatlabRpcService {
     return {
       chromestopFeatures: resp.getChromestopFeatures(),
     };
+  }
+
+  public async getDevicePresets(
+    forceRefresh = false
+  ): Promise<IDevicePresetsResponse> {
+    const req = new GetDevicePresetsRequest().setForceRefresh(forceRefresh);
+    const resp = await this.client.getDevicePresets(
+      req,
+      deadlineMetadata(PRESETS_RPC_TIMEOUT_MS)
+    );
+    return toDevicePresetsResponse(resp);
+  }
+
+  public async launchPreset(
+    params: ILaunchPresetParams
+  ): Promise<ILaunchPresetResult> {
+    const req = new LaunchPresetRequest()
+      .setAssignmentId(params.assignmentId)
+      .setPresetId(params.presetId)
+      .setOsBuild(params.osBuild ?? '')
+      .setDutHostname(params.dutHostname ?? '')
+      .setTestBuild(params.testBuild ?? '')
+      .setPool(params.pool ?? '')
+      .setConfirmSupplemental(Boolean(params.confirmSupplemental));
+    const resp = await this.client.launchPreset(
+      req,
+      deadlineMetadata(LAUNCH_PRESET_RPC_TIMEOUT_MS)
+    );
+    return toLaunchPresetResult(resp);
+  }
+
+  public async launchAssignmentPresets(
+    params: ILaunchAssignmentPresetsParams
+  ): Promise<ILaunchAssignmentPresetsResult> {
+    const req = new LaunchAssignmentPresetsRequest()
+      .setAssignmentId(params.assignmentId)
+      .setSelection(toProtoSelection(params.selection))
+      .setOsBuild(params.osBuild ?? '')
+      .setConfirmSupplemental(Boolean(params.confirmSupplemental))
+      .setPool(params.pool ?? '')
+      .setPresetIdsList([...(params.presetIds ?? [])]);
+    const resp = await this.client.launchAssignmentPresets(
+      req,
+      deadlineMetadata(RUN_ALL_RPC_TIMEOUT_MS)
+    );
+    return toLaunchAssignmentPresetsResult(resp);
   }
 }
 
