@@ -1,0 +1,244 @@
+<div class="dashboard-container mx-auto max-w-6xl px-6 py-6">
+  <header
+    class="dashboard-header mb-5 flex flex-wrap items-start justify-between gap-4"
+  >
+    <div>
+      <h1 class="page-title m-0">Test Execution Dashboard</h1>
+      <p class="page-subtitle mt-1 mb-0">
+        Assigned validation checklists for devices connected to this Satlab
+        host.
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5">
+      <span
+        *ngIf="!stale() && lastUpdatedTime() as updated"
+        class="updated-label mr-1"
+        data-testid="last-updated"
+      >
+        Updated {{ updated | date : 'MMM d, h:mm a' }}
+      </span>
+
+      <button
+        mat-stroked-button
+        type="button"
+        class="refresh-btn"
+        [disabled]="isLoading()"
+        (click)="refresh(true)"
+        data-testid="refresh-btn"
+      >
+        <mat-icon class="btn-icon">refresh</mat-icon>
+        {{ isLoading() ? 'Refreshing...' : 'Refresh' }}
+      </button>
+    </div>
+  </header>
+
+  <div
+    *ngIf="stale()"
+    class="banner-warning mb-5 flex flex-wrap items-center justify-between gap-3"
+    role="status"
+    data-testid="stale-banner"
+  >
+    <div class="flex items-center gap-2.5">
+      <mat-icon class="banner-icon banner-icon-warning">warning_amber</mat-icon>
+      <span>
+        Unable to refresh checklists. Showing saved data<ng-container
+          *ngIf="lastUpdatedTime() as updated"
+        >
+          from {{ updated | date : 'MMM d, h:mm a' }}</ng-container
+        >.
+      </span>
+    </div>
+    <button
+      mat-stroked-button
+      type="button"
+      class="banner-retry-btn"
+      [disabled]="isLoading()"
+      (click)="refresh(true)"
+      data-testid="stale-retry-btn"
+    >
+      Retry
+    </button>
+  </div>
+
+  <div
+    *ngIf="errorMessage() && assignments().length > 0"
+    class="banner-error mb-4 flex flex-wrap items-center justify-between gap-3"
+    role="alert"
+    data-testid="error-banner"
+  >
+    <div class="flex items-center gap-2.5">
+      <mat-icon class="banner-icon banner-icon-error">error_outline</mat-icon>
+      <span>{{ errorMessage() }}</span>
+    </div>
+    <button
+      mat-stroked-button
+      type="button"
+      class="banner-retry-error-btn"
+      [disabled]="isLoading()"
+      (click)="refresh(true)"
+    >
+      Retry
+    </button>
+  </div>
+
+  <div
+    *ngIf="dutsError() as dutsErr"
+    class="banner-warning mb-4 flex flex-wrap items-center justify-between gap-3"
+    role="status"
+    data-testid="duts-error-notice"
+  >
+    <div class="flex items-center gap-2.5">
+      <mat-icon class="banner-icon banner-icon-warning">info_outline</mat-icon>
+      <span>
+        {{ dutsErr }} DUT readiness and DUT/pool choices may be incomplete.
+      </span>
+    </div>
+    <button
+      mat-stroked-button
+      type="button"
+      class="banner-retry-btn"
+      [disabled]="dutsLoading()"
+      (click)="retryDuts()"
+      data-testid="duts-retry-btn"
+    >
+      {{ dutsLoading() ? 'Retrying...' : 'Retry' }}
+    </button>
+  </div>
+
+  <section
+    class="toolbar-row mb-5 flex flex-wrap items-center justify-between gap-4"
+    aria-label="Checklist filters"
+  >
+    <div
+      class="state-tabs flex items-center gap-1"
+      role="tablist"
+      aria-label="Checklist state"
+    >
+      <button
+        *ngFor="let tab of stateTabs; let i = index"
+        #stateTabBtn
+        type="button"
+        role="tab"
+        class="state-tab-btn"
+        [id]="'tab-' + tab.state.toLowerCase()"
+        [class.state-tab-active]="selectedTab() === tab.state"
+        [attr.aria-selected]="selectedTab() === tab.state"
+        aria-controls="assignments-tabpanel"
+        [tabindex]="selectedTab() === tab.state ? 0 : -1"
+        [attr.data-testid]="'tab-' + tab.state.toLowerCase()"
+        (click)="selectTab(tab.state)"
+        (keydown)="onTabKeydown($event, i)"
+      >
+        <span>{{ tab.label }}</span>
+        <span
+          class="tab-count"
+          [class.tab-count-active]="selectedTab() === tab.state"
+        >
+          {{ stateCounts()[tab.state] }}
+        </span>
+      </button>
+    </div>
+
+    <mat-form-field
+      appearance="outline"
+      subscriptSizing="dynamic"
+      class="device-select"
+    >
+      <span matTextPrefix class="device-prefix">Device:&nbsp;</span>
+      <mat-select
+        [value]="selectedDevice()"
+        (selectionChange)="onDeviceChange($event.value)"
+        aria-label="Filter by device"
+        panelClass="dashboard-select-panel"
+        data-testid="device-select"
+      >
+        <mat-option value="">All devices</mat-option>
+        <mat-option *ngFor="let device of deviceOptions()" [value]="device.key">
+          {{ device.label }}
+        </mat-option>
+      </mat-select>
+    </mat-form-field>
+  </section>
+
+  <div
+    id="assignments-tabpanel"
+    role="tabpanel"
+    [attr.aria-labelledby]="'tab-' + selectedTab().toLowerCase()"
+  >
+    <div
+      *ngIf="isLoading() && !hasLoaded()"
+      class="loading-state flex flex-col items-center justify-center py-16"
+      data-testid="loading-state"
+    >
+      <mat-spinner diameter="36"></mat-spinner>
+      <p class="mt-3 text-sm">Loading assigned checklists...</p>
+    </div>
+
+    <div
+      *ngIf="!isLoading() && assignments().length === 0 && errorMessage()"
+      class="error-state-card px-6 py-12 text-center"
+      role="alert"
+      data-testid="error-state-card"
+    >
+      <mat-icon class="error-state-icon">cloud_off</mat-icon>
+      <h2 class="empty-title mt-2 mb-0">Unable to load checklists</h2>
+      <p class="empty-desc mt-1 mb-4">{{ errorMessage() }}</p>
+      <button
+        mat-stroked-button
+        type="button"
+        class="refresh-btn"
+        [disabled]="isLoading()"
+        (click)="refresh(true)"
+        data-testid="error-state-retry-btn"
+      >
+        <mat-icon class="btn-icon">refresh</mat-icon>
+        Retry
+      </button>
+    </div>
+
+    <div
+      *ngIf="hasLoaded() && visibleAssignments().length === 0 && !errorMessage()"
+      class="empty-state px-6 py-12 text-center"
+      data-testid="empty-state"
+    >
+      <mat-icon class="empty-icon">assignment_turned_in</mat-icon>
+      <h2 class="empty-title mt-2 mb-0">
+        <ng-container
+          *ngIf="assignments().length === 0; else filteredEmptyTitle"
+        >
+          No checklists assigned to this Satlab host
+        </ng-container>
+        <ng-template #filteredEmptyTitle>
+          No {{ selectedTab() | lowercase }} checklists
+        </ng-template>
+      </h2>
+      <p class="empty-desc mt-1 mb-0">
+        <ng-container
+          *ngIf="assignments().length === 0; else filteredEmptyDesc"
+        >
+          Checklists assigned to devices enrolled on this host will appear here
+          automatically.
+        </ng-container>
+        <ng-template #filteredEmptyDesc>
+          Switch tabs or clear the device filter to view other assignments.
+        </ng-template>
+      </p>
+    </div>
+
+    <div
+      *ngIf="visibleAssignments().length > 0"
+      class="flex flex-col gap-5"
+      data-testid="assignments-list"
+    >
+      <app-assignment-card
+        *ngFor="let assignment of visibleAssignments(); trackBy: trackAssignment"
+        [assignment]="assignment"
+        [readyDutCount]="getReadyDutCount(assignment)"
+        [totalDutCount]="getTotalDutCount(assignment)"
+        (runPreset)="onRunPreset($event)"
+        (runAll)="onRunAll($event)"
+      ></app-assignment-card>
+    </div>
+  </div>
+</div>

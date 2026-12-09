@@ -45,6 +45,13 @@ export function filterSidebarEntries(
 export class AppSidebarComponent {
   private readonly allNavTabs: readonly SidebarEntry[] = [
     {
+      route: '/dashboard',
+      label: 'Dashboard',
+      icon: 'dashboard',
+      outlined: false,
+      featureFlag: 'dashboard',
+    },
+    {
       route: '/manage_duts',
       label: 'Manage DUTs',
       icon: 'devices',

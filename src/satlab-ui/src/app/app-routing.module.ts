@@ -16,11 +16,19 @@ import {RunSuiteComponent} from './run_suite/run_suite.component';
 import {SingleTestComponent} from './run_suite/single-test/single-test.component';
 import {TestplanComponent} from './run_suite/testplan/testplan.component';
 import {checkLoggedIn} from './utils/auth-guard';
+import {featureFlagGuard} from './utils/feature-flag.guard';
 import {ViewJobsComponent} from './view-jobs/view-jobs.component';
 import {NgModule} from '@angular/core';
 import {RouterModule, Routes} from '@angular/router';
 
 const routes: Routes = [
+  {
+    path: 'dashboard',
+    canMatch: [featureFlagGuard('dashboard')],
+    canActivate: [checkLoggedIn],
+    loadChildren: () =>
+      import('./dashboard/dashboard.routes').then(m => m.DASHBOARD_ROUTES),
+  },
   {
     path: 'manage_duts',
     component: ManageDutsComponent,

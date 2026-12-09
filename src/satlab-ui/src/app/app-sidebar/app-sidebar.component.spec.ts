@@ -68,8 +68,49 @@ describe('AppSidebarComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should compile', () => {
+  it('should compile and hide Dashboard when dashboard flag is disabled', () => {
     expect(component).toBeTruthy();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).not.toContain('Dashboard');
+    expect(text).toContain('Manage DUTs');
+  });
+
+  it('shows Dashboard entry when dashboard flag is enabled', async () => {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      declarations: [AppSidebarComponent],
+      imports: [
+        FormsModule,
+        LayoutModule,
+        MatButtonModule,
+        MatCardModule,
+        MatFormFieldModule,
+        MatIconModule,
+        MatListModule,
+        MatMenuModule,
+        MatSidenavModule,
+        MatTabsModule,
+        MatToolbarModule,
+        NoopAnimationsModule,
+        RouterTestingModule,
+      ],
+      providers: [
+        {provide: AuthService, useValue: {loginState$: of(true)}},
+        {
+          provide: UpdateService,
+          useValue: {updateState: false, isLoading: false},
+        },
+        {provide: NotificationService, useValue: {notification$: of([])}},
+        {provide: FEATURE_FLAGS, useValue: {dashboard: true}},
+      ],
+      schemas: [NO_ERRORS_SCHEMA],
+    }).compileComponents();
+
+    const enabledFixture = TestBed.createComponent(AppSidebarComponent);
+    enabledFixture.detectChanges();
+    const text =
+      (enabledFixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Dashboard');
   });
 });
 
