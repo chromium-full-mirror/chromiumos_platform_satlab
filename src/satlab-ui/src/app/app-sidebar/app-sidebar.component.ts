@@ -1,9 +1,39 @@
 import {SidebarEntry} from '../models/feature';
 import {INotification} from '../models/notification';
 import {AuthService} from '../services/auth.service';
+import {FeatureFlagsService} from '../services/feature-flags.service';
 import {NotificationService} from '../services/notification.service';
 import {UpdateService} from '../services/update.service';
 import {Component, ChangeDetectionStrategy} from '@angular/core';
+
+/**
+ * Filters sidebar entries and nested children according to enabled feature
+ * flags. Parent groups whose children are all disabled are also omitted.
+ */
+export function filterSidebarEntries(
+  entries: readonly SidebarEntry[],
+  featureFlags: FeatureFlagsService
+): SidebarEntry[] {
+  const result: SidebarEntry[] = [];
+  for (const entry of entries) {
+    if (entry.featureFlag && !featureFlags.isEnabled(entry.featureFlag)) {
+      continue;
+    }
+    if (entry.children) {
+      const visibleChildren = filterSidebarEntries(
+        entry.children,
+        featureFlags
+      );
+      if (visibleChildren.length === 0) {
+        continue;
+      }
+      result.push({...entry, children: visibleChildren});
+    } else {
+      result.push({...entry});
+    }
+  }
+  return result;
+}
 
 @Component({
   selector: 'app-sidebar',
@@ -13,7 +43,7 @@ import {Component, ChangeDetectionStrategy} from '@angular/core';
   standalone: false,
 })
 export class AppSidebarComponent {
-  protected navTabs: SidebarEntry[] = [
+  private readonly allNavTabs: readonly SidebarEntry[] = [
     {
       route: '/manage_duts',
       label: 'Manage DUTs',
@@ -114,13 +144,17 @@ export class AppSidebarComponent {
     },
   ];
 
+  protected navTabs: SidebarEntry[] = [];
   protected chromeChildShow = false;
 
   constructor(
     public notificationService: NotificationService,
     protected auth: AuthService,
-    protected updateService: UpdateService
-  ) {}
+    protected updateService: UpdateService,
+    private readonly featureFlags: FeatureFlagsService
+  ) {
+    this.navTabs = filterSidebarEntries(this.allNavTabs, this.featureFlags);
+  }
 
   protected trackNotification(_, n: INotification) {
     return n.id;
