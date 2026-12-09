@@ -68,6 +68,11 @@ service SatlabRpcService {
   rpc GetUnassignedServos(GetUnassignedServosRequest) returns (GetUnassignedServosResponse);
   rpc CheckDutReadiness(CheckDutReadinessRequest) returns (CheckDutReadinessResponse);
   rpc EnrollDutFromWizard(EnrollDutFromWizardRequest) returns (EnrollDutFromWizardResponse);
+  rpc DetectDogfoodDuts(DetectDogfoodDutsRequest) returns (DetectDogfoodDutsResponse);
+  rpc ListDogfoodAndroidBranches(ListDogfoodAndroidBranchesRequest) returns (ListDogfoodAndroidBranchesResponse);
+  rpc DogfoodRecoveryImage(DogfoodRecoveryImageRequest) returns (DogfoodRecoveryImageResponse);
+  rpc PrepareDutForDogfood(PrepareDutForDogfoodRequest) returns (stream PrepareDutForDogfoodResponse);
+  rpc PrefetchDogfoodImage(PrefetchDogfoodImageRequest) returns (PrefetchDogfoodImageResponse);
 
   // get DUTs information
   rpc GetDutDetail (GetDutDetailRequest) returns (GetDutDetailResponse);
@@ -85,6 +90,8 @@ service SatlabRpcService {
   rpc PollDeviceAuth(PollDeviceAuthRequest) returns (PollDeviceAuthResponse);
   rpc DutWifiInfo (DutWifiInfoRequest) returns (DutWifiInfoResponse);
   rpc SetDutWifiInfo (SetDutWifiInfoRequest) returns (SetDutWifiInfoResponse);
+  rpc FeatureFlags (FeatureFlagsRequest) returns (FeatureFlagsResponse);
+  rpc SetFeatureFlags (SetFeatureFlagsRequest) returns (SetFeatureFlagsResponse);
 
   // system
   rpc Reboot (RebootRequest) returns (RebootResponse);
@@ -1801,4 +1808,147 @@ message IsAndroidReleaseBranchRequest {
 // NEXT_TAG = 2
 message IsAndroidReleaseBranchResponse {
   bool is_release_branch = 1;
+}
+
+// NEXT_TAG = 1
+message DetectDogfoodDutsRequest {}
+
+// NEXT_TAG = 10
+message DogfoodDutCandidate {
+  string servo_serial = 1;
+  // "servo" or "maui"
+  string device_type = 2;
+  bool has_gsc_sibling = 3;
+  string ip_address = 4;
+  string mac_address = 5;
+  string board = 6;
+  string model = 7;
+  // Discovery source: "ssh", "adb", or "manual_required".
+  string discovery_source = 8;
+  string hint = 9;
+}
+
+// NEXT_TAG = 2
+message DetectDogfoodDutsResponse {
+  repeated DogfoodDutCandidate duts = 1;
+}
+
+// NEXT_TAG = 1
+message ListDogfoodAndroidBranchesRequest {}
+
+// NEXT_TAG = 4
+message DogfoodAndroidBranch {
+  // Quarter milestone label (e.g. "27Q1", "26Q4") or "Trunk".
+  string milestone = 1;
+  // Android Build branch name (e.g. "arsp-27Q1-desktop-release").
+  string branch = 2;
+  // True if MP-signed Consumer/HPA user recovery images are available on this branch.
+  bool supports_signed_user = 3;
+}
+
+// NEXT_TAG = 3
+message ListDogfoodAndroidBranchesResponse {
+  repeated DogfoodAndroidBranch branches = 1;
+  // Discovery source: "goldeneye_gcs" or "android_build_api".
+  string source = 2;
+}
+
+// NEXT_TAG = 8
+message DogfoodRecoveryImageRequest {
+  string board = 1;
+  string model = 2;
+  // Optional channel override for ChromeOS; defaults to "beta".
+  string channel = 3;
+  // Optional explicit ChromeOS version (e.g. "16581.24.0") or Android build ID (e.g. "16959630").
+  string chromeos_version = 4;
+  // Target OS: "chromeos" (default/empty) or "android".
+  string os_type = 5;
+  // Android quarterly branch or milestone (e.g. "27Q1", "arsp-27Q1-desktop-release", or "Trunk").
+  string android_branch = 6;
+  // Android image type: "consumer", "hpa", "userdebug", or "corp_userdebug".
+  string android_image_type = 7;
+}
+
+// NEXT_TAG = 9
+message DogfoodRecoveryImageResponse {
+  string chromeos_version = 1;
+  string image_gcs_path = 2;
+  string devserver_url = 3;
+  string goldeneye_url = 4;
+  string gcs_browser_url = 5;
+  // Resolved Android branch name (e.g. "arsp-27Q1-desktop-release").
+  string android_branch = 6;
+  // Resolved Android target name (e.g. "lapis-user").
+  string android_target = 7;
+  // Resolution source (e.g. "goldeneye_gcs", "android_build_api", "chromeos_gcs").
+  string source = 8;
+}
+
+// NEXT_TAG = 11
+message PrepareDutForDogfoodRequest {
+  string servo_serial = 1;
+  string hostname = 2;
+  string board = 3;
+  string model = 4;
+  string ip_address = 5;
+  string mac_address = 6;
+  string image = 7;
+  int32 wait_minutes = 8;
+  // Target OS: "chromeos" (default/empty) or "android".
+  string os_type = 9;
+  // Android image type: "consumer", "hpa", "userdebug", or "corp_userdebug".
+  string android_image_type = 10;
+}
+
+// NEXT_TAG = 8
+message PrepareDutForDogfoodResponse {
+  string message = 1;
+  // Current stage: "lockdown", "usb_flash", "recovery", "reboot_ping", or "ccd_lock".
+  string stage = 2;
+  // Stage status: "running", "pass", "skipped", or "fail".
+  string stage_status = 3;
+  bool done = 4;
+  bool success = 5;
+  string ip_address = 6;
+  // True when backend is paused waiting for the user to click Continue in UI
+  // (e.g. before starting physical-presence `ccd testlab disable`).
+  bool awaiting_user_confirmation = 7;
+}
+
+// NEXT_TAG = 3
+message PrefetchDogfoodImageRequest {
+  string image = 1;
+  bool start_if_missing = 2;
+}
+
+// NEXT_TAG = 5
+message PrefetchDogfoodImageResponse {
+  // Cache state: "idle", "caching", "cached", or "failed".
+  string status = 1;
+  int64 bytes_downloaded = 2;
+  int64 total_bytes = 3;
+  string error = 4;
+}
+
+// NEXT_TAG = 1
+message FeatureFlagsRequest {}
+
+// NEXT_TAG = 3
+message FeatureFlagsResponse {
+  // True when Chromestop features (such as Dogfood preparation) are enabled
+  // and permitted on this Satlab box.
+  bool chromestop_features = 1;
+  // True when this Satlab box is configured with the internal bucket
+  // (chromeos-satlab-internal-users) and eligible to toggle Chromestop features.
+  bool chromestop_features_available = 2;
+}
+
+// NEXT_TAG = 2
+message SetFeatureFlagsRequest {
+  bool chromestop_features = 1;
+}
+
+// NEXT_TAG = 2
+message SetFeatureFlagsResponse {
+  bool chromestop_features = 1;
 }

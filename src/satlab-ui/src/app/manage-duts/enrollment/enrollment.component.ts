@@ -1,3 +1,4 @@
+import {DogfoodPreparationWizardComponent} from '../../dialogs/dogfood-preparation-wizard/dogfood-preparation-wizard.component';
 import {DutEnrollmentWizardComponent} from '../../dialogs/dut-enrollment-wizard/dut-enrollment-wizard.component';
 import {ProvisionComponent} from '../../dialogs/provision/provision.component';
 import {IDut} from '../../models/dut';
@@ -35,6 +36,7 @@ export class EnrollmentComponent {
   @Input() loading = false;
   @Input() hostnamePrefix = '';
   @Input() autoRefreshFlag = false;
+  @Input() chromestopFeaturesEnabled = false;
 
   @Output() updateDUTs = new EventEmitter();
   @Output() autoRefresh = new EventEmitter<boolean>();
@@ -94,6 +96,28 @@ export class EnrollmentComponent {
 
     dialogRef.afterClosed().subscribe(res => {
       if (res?.enrolled) {
+        this.updateDUTs.emit();
+      }
+    });
+  }
+
+  /**
+   * Opens the Dogfood Preparation Wizard dialog.
+   * Passes selected enrolled DUTs if any are selected; otherwise detects unenrolled DUTs.
+   * @protected
+   */
+  protected onOpenDogfoodWizard() {
+    const selectedEnrolled = this.selectedDUTs().filter(enrolled);
+    const dialogRef = this.dialog.open(DogfoodPreparationWizardComponent, {
+      data: {
+        selectedDUTs: selectedEnrolled,
+      },
+      maxWidth: '95vw',
+      disableClose: true,
+    });
+
+    dialogRef.afterClosed().subscribe(res => {
+      if (res?.prepared) {
         this.updateDUTs.emit();
       }
     });

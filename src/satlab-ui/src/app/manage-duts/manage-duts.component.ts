@@ -29,7 +29,9 @@ export class ManageDutsComponent implements AfterViewInit, OnDestroy {
   // the flag to indicate a user wants to auto-refresh
   // define here is to keep the state of auto-refresh button.
   protected autoRefreshListDUTs = false;
+  protected chromestopFeaturesEnabled = false;
   private disposer?: Subscription;
+  private destroyed = false;
 
   constructor(
     private service: SatlabRpcService,
@@ -38,10 +40,12 @@ export class ManageDutsComponent implements AfterViewInit, OnDestroy {
 
   ngAfterViewInit() {
     this.__getHostnamePrefix();
+    this.__getFeatureFlags();
     this.__listDUTs();
   }
 
   ngOnDestroy() {
+    this.destroyed = true;
     this.disposer?.unsubscribe();
   }
 
@@ -102,6 +106,24 @@ export class ManageDutsComponent implements AfterViewInit, OnDestroy {
       },
       error: e => {
         this.notification.error(`Get hostname failed: ${e}`, {dismiss: false});
+      },
+    });
+  }
+
+  private __getFeatureFlags() {
+    if (!this.service.getFeatureFlags) {
+      return;
+    }
+    from(this.service.getFeatureFlags()).subscribe({
+      next: flags => {
+        if (!this.destroyed) {
+          this.chromestopFeaturesEnabled = flags.chromestopFeatures;
+        }
+      },
+      error: () => {
+        if (!this.destroyed) {
+          this.chromestopFeaturesEnabled = false;
+        }
       },
     });
   }

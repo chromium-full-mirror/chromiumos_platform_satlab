@@ -26,6 +26,8 @@ describe('ConfigurationComponent', () => {
       'startDeviceAuth',
       'pollDeviceAuth',
       'reboot',
+      'getFeatureFlags',
+      'setFeatureFlags',
     ]);
 
     mockAuthService = jasmine.createSpyObj('AuthService', [
@@ -50,6 +52,15 @@ describe('ConfigurationComponent', () => {
         isUserAuthenticated: false,
       })
     );
+    mockRpcService.getFeatureFlags.and.returnValue(
+      Promise.resolve({
+        chromestopFeatures: false,
+        chromestopFeaturesAvailable: false,
+      })
+    );
+    mockRpcService.setFeatureFlags.and.callFake(async p => ({
+      chromestopFeatures: p.chromestopFeatures,
+    }));
 
     await TestBed.configureTestingModule({
       declarations: [ConfigurationComponent],
@@ -701,5 +712,62 @@ describe('ConfigurationComponent', () => {
       expect(component['boto'].secret).toBe('secret');
       expect(component['boto'].key).toBe('REAL_KEY');
     });
+  });
+
+  describe('Chromestop Features Toggle', () => {
+    it('should hide Chromestop features card for non-internal buckets', fakeAsync(() => {
+      mockRpcService.getCloudConfiguration.and.returnValue(
+        Promise.resolve({
+          key: '',
+          secret: '',
+          bucket: 'chromeos-satlab-partner-foo',
+          userEmail: '',
+          isUserAuthenticated: false,
+        })
+      );
+      mockRpcService.getFeatureFlags.and.returnValue(
+        Promise.resolve({
+          chromestopFeatures: false,
+          chromestopFeaturesAvailable: false,
+        })
+      );
+
+      fixture.detectChanges();
+      tick();
+
+      expect(component['showChromestopFeaturesCard']).toBeFalse();
+    }));
+
+    it('should show and toggle Chromestop features card on chromeos-satlab-internal-users', fakeAsync(() => {
+      mockRpcService.getCloudConfiguration.and.returnValue(
+        Promise.resolve({
+          key: '',
+          secret: '',
+          bucket: 'chromeos-satlab-internal-users',
+          userEmail: '',
+          isUserAuthenticated: false,
+        })
+      );
+      mockRpcService.getFeatureFlags.and.returnValue(
+        Promise.resolve({
+          chromestopFeatures: false,
+          chromestopFeaturesAvailable: true,
+        })
+      );
+
+      fixture.detectChanges();
+      tick();
+
+      expect(component['showChromestopFeaturesCard']).toBeTrue();
+      expect(component['chromestopFeaturesEnabled']).toBeFalse();
+
+      component['onToggleChromestopFeatures'](true);
+      tick();
+
+      expect(mockRpcService.setFeatureFlags).toHaveBeenCalledWith({
+        chromestopFeatures: true,
+      });
+      expect(component['chromestopFeaturesEnabled']).toBeTrue();
+    }));
   });
 });

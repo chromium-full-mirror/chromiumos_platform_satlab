@@ -1,0 +1,1110 @@
+<div class="wizard-wrapper">
+  <!-- Header -->
+  <div class="wizard-header">
+    <div>
+      <h2 class="wizard-title">Prepare devices for Dogfooding</h2>
+      <div class="wizard-subtitle">{{ headerSummary }}</div>
+    </div>
+    <button
+      mat-icon-button
+      type="button"
+      (click)="onCloseClicked()"
+      aria-label="Close dogfood preparation dialog"
+    >
+      <mat-icon>close</mat-icon>
+    </button>
+  </div>
+
+  <!-- Tabbed Multi-DUT Body -->
+  <mat-tab-group
+    class="wizard-tabs"
+    [(selectedIndex)]="selectedTabIndex"
+    [mat-stretch-tabs]="false"
+    animationDuration="150ms"
+  >
+    <!-- =================================================================== -->
+    <!-- MAIN TAB: Overview, Bulk Board/Model Assignment, Caching & Parallel Start -->
+    <!-- =================================================================== -->
+    <mat-tab>
+      <ng-template mat-tab-label>
+        <mat-icon class="tab-icon">dashboard</mat-icon>
+        <span>Overview ({{ dutsQueue.length }})</span>
+      </ng-template>
+
+      <div class="tab-scroll-body">
+        <!-- Action-Required Cross-Tab Alert Banner -->
+        <div class="action-alert-strip" *ngIf="actionNeededDuts.length > 0">
+          <div class="action-alert-left">
+            <mat-icon>notifications_active</mat-icon>
+            <span>
+              Action required on {{ actionNeededDuts.length }} DUT(s):
+            </span>
+          </div>
+          <div class="action-alert-chips">
+            <button
+              *ngFor="let item of actionNeededDuts; trackBy: trackByActionNeededDut"
+              mat-stroked-button
+              type="button"
+              class="action-jump-btn"
+              (click)="openDutTab(item.tabIndex)"
+            >
+              {{ dutDisplayName(item.dut) }}
+              <span *ngIf="item.dut.model"> ({{ item.dut.model }})</span>
+              →
+            </button>
+          </div>
+        </div>
+
+        <!-- Global Target OS & Android Desktop Settings Card (applies to all DUTs) -->
+        <div class="os-config-card">
+          <div class="os-config-row">
+            <div class="os-toggle-group-wrap">
+              <span class="os-config-label">Target OS</span>
+              <mat-button-toggle-group
+                class="os-toggle-group"
+                [value]="selectedOsType"
+                [disabled]="anyPreparing"
+                (change)="onOsTypeChanged($event.value)"
+                aria-label="Target OS for all DUTs"
+              >
+                <mat-button-toggle value="chromeos">
+                  <mat-icon class="os-toggle-icon">laptop_chromebook</mat-icon>
+                  <span>ChromeOS (Beta)</span>
+                </mat-button-toggle>
+                <mat-button-toggle value="android">
+                  <mat-icon class="os-toggle-icon">android</mat-icon>
+                  <span>Android</span>
+                </mat-button-toggle>
+              </mat-button-toggle-group>
+            </div>
+
+            <div class="android-global-controls" *ngIf="isAndroidOs">
+              <mat-form-field appearance="outline" class="android-select-field branch-field">
+                <mat-label>Quarterly Branch</mat-label>
+                <mat-select
+                  [value]="selectedAndroidBranch"
+                  [disabled]="anyPreparing || loadingAndroidBranches"
+                  (selectionChange)="onAndroidBranchChanged($event.value)"
+                >
+                  <mat-option
+                    *ngFor="let b of androidBranches; trackBy: trackByBranchMilestone"
+                    [value]="b.milestone"
+                  >
+                    {{ b.milestone }} ({{ b.branch }})
+                  </mat-option>
+                </mat-select>
+                <mat-hint *ngIf="loadingAndroidBranches">Loading branches...</mat-hint>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="android-select-field type-field">
+                <mat-label>Image Type</mat-label>
+                <mat-select
+                  [value]="selectedAndroidImageType"
+                  [disabled]="anyPreparing"
+                  (selectionChange)="onAndroidImageTypeChanged($event.value)"
+                >
+                  <mat-option
+                    *ngFor="let opt of androidImageTypeOptions; trackBy: trackByImageTypeValue"
+                    [value]="opt.value"
+                    [disabled]="opt.requiresSignedBranch && !isSelectedAndroidBranchSignedSupported"
+                  >
+                    {{ opt.label }}
+                  </mat-option>
+                </mat-select>
+              </mat-form-field>
+
+              <a
+                [href]="activeAndroidBranchDashboardUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ext-link android-catalog-link"
+              >
+                Android Build ↗
+              </a>
+            </div>
+          </div>
+
+          <div class="os-config-notes" *ngIf="isAndroidOs">
+            <span class="os-note-chip">
+              <mat-icon>usb</mat-icon>
+              Requires a ≥ 32 GB Servo USB drive (~18 GiB uncompressed image).
+            </span>
+            <span class="os-note-chip note-warn" *ngIf="isSelectedAndroidUserdebug">
+              <mat-icon>info</mat-icon>
+              Userdebug images are dev-signed: production MP/WP/CCD lockdown and CCD lock are skipped automatically.
+            </span>
+            <span class="os-note-chip note-error" *ngIf="androidBranchesError">
+              <mat-icon>warning</mat-icon>
+              {{ androidBranchesError }}
+            </span>
+          </div>
+        </div>
+
+        <!-- Global Toolbar -->
+        <div class="overview-toolbar">
+          <div class="toolbar-left">
+            <button
+              *ngIf="!isSelectedEnrolledMode"
+              mat-stroked-button
+              type="button"
+              (click)="detectUnenrolledDuts()"
+              [disabled]="isDetectingDuts || anyPreparing"
+            >
+              <mat-icon>refresh</mat-icon>
+              <span>{{ isDetectingDuts ? 'Scanning...' : 'Re-scan devices' }}</span>
+            </button>
+
+            <mat-form-field appearance="outline" class="compact-wait-field">
+              <mat-label>Install Wait (min)</mat-label>
+              <input
+                matInput
+                type="number"
+                min="1"
+                max="45"
+                [(ngModel)]="waitMinutes"
+                (ngModelChange)="onWaitMinutesChanged()"
+                [disabled]="anyPreparing"
+              />
+            </mat-form-field>
+          </div>
+
+          <div class="toolbar-right">
+            <button
+              *ngIf="anyPreparing"
+              mat-stroked-button
+              color="warn"
+              type="button"
+              (click)="onStopAllRunningClicked()"
+            >
+              Stop All ({{ runningCount }})
+            </button>
+
+            <button
+              mat-raised-button
+              color="primary"
+              type="button"
+              (click)="onStartSelectedDutsClicked()"
+              [disabled]="selectedStartableDuts.length === 0"
+            >
+              <mat-icon>play_arrow</mat-icon>
+              <span>
+                Prepare Selected ({{ selectedStartableDuts.length }})
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Scanning / Error / Empty States -->
+        <div class="scanning-banner" *ngIf="isDetectingDuts">
+          <mat-spinner diameter="18"></mat-spinner>
+          <span>
+            Scanning unassigned servos and probing connected DUTs via SSH/ADB...
+          </span>
+        </div>
+
+        <div class="field-error" *ngIf="detectError">{{ detectError }}</div>
+
+        <div
+          class="empty-state-card"
+          *ngIf="!isDetectingDuts && dutsQueue.length === 0"
+        >
+          No unenrolled DUTs detected. Connect Servo V4p1(s) with ChromeOS
+          DUT(s) and click "Re-scan devices", or select enrolled DUTs in Manage
+          DUTs first.
+        </div>
+
+        <!-- Bulk Apply Board / Model Card -->
+        <div class="bulk-card" *ngIf="dutsQueue.length > 0">
+          <div class="bulk-card-header">
+            <span class="bulk-card-title">
+              Apply Same Board / Model to Multiple DUTs
+            </span>
+            <span class="bulk-card-caption">
+              Automatically resolves the {{ isAndroidOs ? 'Android Desktop' : 'live Beta' }} recovery image and starts
+              background local caching once per board/model.
+            </span>
+          </div>
+
+          <div class="bulk-controls-row">
+            <div class="bulk-select">
+              <mat-form-field
+                appearance="outline"
+                subscriptSizing="dynamic"
+                class="wizard-autocomplete-field"
+              >
+                <mat-label>Board</mat-label>
+                <input
+                  #bulkBoardInput
+                  #bulkBoardTrigger="matAutocompleteTrigger"
+                  matInput
+                  type="text"
+                  placeholder="Select board"
+                  [value]="getAutocompleteDisplayValue('bulk:board', bulkBoard)"
+                  [disabled]="loadingBoards"
+                  [matAutocomplete]="bulkBoardAuto"
+                  (input)="onAutocompleteInput('bulk:board', $event)"
+                  (blur)="onBulkBoardBlur(bulkBoardInput, bulkBoardTrigger.panelOpen)"
+                  (keydown.enter)="
+                    onAutocompleteEnter(bulkBoardInput, bulkBoardTrigger)
+                  "
+                />
+                <mat-icon matSuffix class="autocomplete-chevron">
+                  arrow_drop_down
+                </mat-icon>
+                <mat-autocomplete
+                  #bulkBoardAuto="matAutocomplete"
+                  panelWidth="auto"
+                  (optionSelected)="
+                    onBulkBoardOptionSelected(
+                      $event.option.value,
+                      bulkBoardInput
+                    )
+                  "
+                  (closed)="onBulkBoardPanelClosed(bulkBoardInput)"
+                >
+                  <mat-option
+                    *ngFor="
+                      let opt of getFilteredAutocompleteOptions(
+                        'bulk:board',
+                        boardOptions
+                      );
+                      trackBy: trackBySelectableOption
+                    "
+                    [value]="opt.text"
+                  >
+                    {{ opt.text }}
+                  </mat-option>
+                </mat-autocomplete>
+              </mat-form-field>
+            </div>
+
+            <div class="bulk-select">
+              <mat-form-field
+                appearance="outline"
+                subscriptSizing="dynamic"
+                class="wizard-autocomplete-field"
+                [matTooltip]="!bulkBoard ? 'Select a board first' : ''"
+                matTooltipPosition="below"
+              >
+                <mat-label>Model</mat-label>
+                <input
+                  #bulkModelInput
+                  #bulkModelTrigger="matAutocompleteTrigger"
+                  matInput
+                  type="text"
+                  placeholder="Select model"
+                  [value]="getAutocompleteDisplayValue('bulk:model', bulkModel)"
+                  [disabled]="!bulkBoard || isLoadingModelsForBoard(bulkBoard)"
+                  [matAutocomplete]="bulkModelAuto"
+                  (input)="onAutocompleteInput('bulk:model', $event)"
+                  (blur)="onBulkModelBlur(bulkModelInput, bulkModelTrigger.panelOpen)"
+                  (keydown.enter)="
+                    onAutocompleteEnter(bulkModelInput, bulkModelTrigger)
+                  "
+                />
+                <mat-icon matSuffix class="autocomplete-chevron">
+                  arrow_drop_down
+                </mat-icon>
+                <mat-autocomplete
+                  #bulkModelAuto="matAutocomplete"
+                  panelWidth="auto"
+                  (optionSelected)="
+                    onBulkModelOptionSelected(
+                      $event.option.value,
+                      bulkModelInput
+                    )
+                  "
+                  (closed)="onBulkModelPanelClosed(bulkModelInput)"
+                >
+                  <mat-option
+                    *ngFor="
+                      let opt of getFilteredAutocompleteOptions(
+                        'bulk:model',
+                        bulkModelOptions
+                      );
+                      trackBy: trackBySelectableOption
+                    "
+                    [value]="opt.text"
+                  >
+                    {{ opt.text }}
+                  </mat-option>
+                </mat-autocomplete>
+              </mat-form-field>
+            </div>
+
+            <div class="bulk-buttons">
+              <button
+                mat-stroked-button
+                color="primary"
+                type="button"
+                (click)="onApplyBulkBoardModel(false)"
+                [disabled]="!bulkBoard || selectedDuts.length === 0"
+              >
+                Apply to Selected ({{ selectedDuts.length }})
+              </button>
+              <button
+                mat-stroked-button
+                type="button"
+                (click)="onApplyBulkBoardModel(true)"
+                [disabled]="!bulkBoard || dutsQueue.length === 0"
+              >
+                Apply to All ({{ dutsQueue.length }})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Background Local Caching Service Status Strip -->
+        <div
+          class="cache-strip-card"
+          *ngIf="activeImageCacheEntries.length > 0"
+        >
+          <div class="cache-strip-title">
+            <mat-icon>cached</mat-icon>
+            <span>
+              Satlab Local Image Cache (USB flashing begins once cached)
+            </span>
+          </div>
+          <div class="cache-entries-grid">
+            <div
+              class="cache-entry-chip"
+              *ngFor="let entry of activeImageCacheEntries; trackBy: trackByCacheImagePath"
+              [ngClass]="'cache-' + entry.status"
+            >
+              <div class="cache-entry-top">
+                <span class="cache-entry-label">{{ entry.label }}</span>
+                <span class="cache-entry-status">
+                  {{ formatCacheSummary(entry) }}
+                </span>
+              </div>
+              <mat-progress-bar
+                *ngIf="entry.status === 'caching'"
+                [mode]="entry.totalBytes > 0 ? 'determinate' : 'indeterminate'"
+                [value]="getCachePercent(entry)"
+              ></mat-progress-bar>
+            </div>
+          </div>
+        </div>
+
+        <!-- Multi-DUT Table -->
+        <div class="dut-table-card" *ngIf="dutsQueue.length > 0">
+          <div class="dut-table-header">
+            <div class="col-check">
+              <mat-checkbox
+                [checked]="allSelected"
+                [indeterminate]="someSelected"
+                [disabled]="selectableDuts.length === 0"
+                (change)="toggleSelectAll($event.checked)"
+                aria-label="Select all DUTs"
+              ></mat-checkbox>
+            </div>
+            <div class="col-device">Device / Servo / IP</div>
+            <div class="col-board">Board</div>
+            <div class="col-model">Model</div>
+            <div class="col-image">{{ isAndroidOs ? 'Android Recovery Image' : 'Beta Recovery Image' }}</div>
+            <div class="col-status">Status</div>
+          </div>
+
+          <div
+            class="dut-table-row"
+            *ngFor="let dut of dutsQueue; let i = index; trackBy: trackByDutId"
+            [class.row-action-needed]="dutNeedsAction(dut)"
+            [class.row-pass]="dut.overallStatus === 'pass'"
+            [class.row-fail]="dut.overallStatus === 'fail'"
+          >
+            <div class="col-check">
+              <mat-checkbox
+                [(ngModel)]="dut.selected"
+                [disabled]="!dut.hasGscSibling && !dut.hostname"
+              ></mat-checkbox>
+            </div>
+
+            <div class="col-device">
+              <div class="device-primary monospace">
+                {{ dut.hostname || dut.servoSerial }}
+              </div>
+              <div class="device-meta">
+                <span class="monospace" *ngIf="dut.hostname && dut.servoSerial">
+                  {{ dut.servoSerial }}
+                </span>
+                <span class="monospace" *ngIf="dut.ipAddress">
+                  {{ dut.ipAddress }}
+                </span>
+                <span
+                  class="mini-chip"
+                  [class.mini-chip-warn]="
+                    dut.discoverySource === 'manual_required'
+                  "
+                >
+                  {{ getDiscoverySourceLabel(dut) }}
+                </span>
+              </div>
+              <div
+                class="gsc-missing-note"
+                *ngIf="!dut.hasGscSibling && !dut.hostname"
+              >
+                No GSC detected — flip USB-C cable &amp; Re-scan
+              </div>
+            </div>
+
+            <div class="col-board">
+              <mat-form-field
+                appearance="outline"
+                subscriptSizing="dynamic"
+                class="table-autocomplete-field"
+              >
+                <input
+                  #tableBoardInput
+                  #tableBoardTrigger="matAutocompleteTrigger"
+                  matInput
+                  type="text"
+                  placeholder="Board"
+                  aria-label="Board"
+                  [value]="
+                    getAutocompleteDisplayValue('board:' + dut.id, dut.board)
+                  "
+                  [disabled]="loadingBoards || dut.isPreparing"
+                  [matAutocomplete]="tableBoardAuto"
+                  (input)="onAutocompleteInput('board:' + dut.id, $event)"
+                  (blur)="
+                    onDutBoardBlur(
+                      dut,
+                      tableBoardInput,
+                      tableBoardTrigger.panelOpen
+                    )
+                  "
+                  (keydown.enter)="
+                    onAutocompleteEnter(tableBoardInput, tableBoardTrigger)
+                  "
+                />
+                <mat-icon matSuffix class="autocomplete-chevron">
+                  arrow_drop_down
+                </mat-icon>
+                <mat-autocomplete
+                  #tableBoardAuto="matAutocomplete"
+                  panelWidth="auto"
+                  (optionSelected)="
+                    onDutBoardOptionSelected(
+                      dut,
+                      $event.option.value,
+                      tableBoardInput
+                    )
+                  "
+                  (closed)="onDutBoardPanelClosed(dut, tableBoardInput)"
+                >
+                  <mat-option
+                    *ngFor="
+                      let opt of getFilteredAutocompleteOptions(
+                        'board:' + dut.id,
+                        boardOptions
+                      );
+                      trackBy: trackBySelectableOption
+                    "
+                    [value]="opt.text"
+                  >
+                    {{ opt.text }}
+                  </mat-option>
+                </mat-autocomplete>
+              </mat-form-field>
+            </div>
+
+            <div class="col-model">
+              <mat-form-field
+                appearance="outline"
+                subscriptSizing="dynamic"
+                class="table-autocomplete-field"
+                [matTooltip]="!dut.board ? 'Select board first' : ''"
+                matTooltipPosition="below"
+              >
+                <input
+                  #tableModelInput
+                  #tableModelTrigger="matAutocompleteTrigger"
+                  matInput
+                  type="text"
+                  placeholder="Model"
+                  aria-label="Model"
+                  [value]="
+                    getAutocompleteDisplayValue('model:' + dut.id, dut.model)
+                  "
+                  [disabled]="
+                    !dut.board ||
+                    isLoadingModelsForBoard(dut.board) ||
+                    dut.isPreparing
+                  "
+                  [matAutocomplete]="tableModelAuto"
+                  (input)="onAutocompleteInput('model:' + dut.id, $event)"
+                  (blur)="
+                    onDutModelBlur(
+                      dut,
+                      tableModelInput,
+                      tableModelTrigger.panelOpen
+                    )
+                  "
+                  (keydown.enter)="
+                    onAutocompleteEnter(tableModelInput, tableModelTrigger)
+                  "
+                />
+                <mat-icon matSuffix class="autocomplete-chevron">
+                  arrow_drop_down
+                </mat-icon>
+                <mat-autocomplete
+                  #tableModelAuto="matAutocomplete"
+                  panelWidth="auto"
+                  (optionSelected)="
+                    onDutModelOptionSelected(
+                      dut,
+                      $event.option.value,
+                      tableModelInput
+                    )
+                  "
+                  (closed)="onDutModelPanelClosed(dut, tableModelInput)"
+                >
+                  <mat-option
+                    *ngFor="
+                      let opt of getFilteredAutocompleteOptions(
+                        'model:' + dut.id,
+                        getModelOptionsForBoard(dut.board)
+                      );
+                      trackBy: trackBySelectableOption
+                    "
+                    [value]="opt.text"
+                  >
+                    {{ opt.text }}
+                  </mat-option>
+                </mat-autocomplete>
+              </mat-form-field>
+            </div>
+
+            <div class="col-image">
+              <div class="image-summary-line" *ngIf="dut.isResolvingImage">
+                <mat-spinner diameter="14"></mat-spinner>
+                <span>{{ isAndroidOs ? 'Resolving Android...' : 'Resolving Beta...' }}</span>
+              </div>
+              <ng-container *ngIf="!dut.isResolvingImage">
+                <div class="image-version-text" *ngIf="dut.imagePath">
+                  {{
+                    dut.chromeosVersion
+                      ? (isAndroidOs && dut.androidTarget
+                          ? dut.androidTarget + ' • ' + dut.chromeosVersion
+                          : dut.chromeosVersion)
+                      : 'Custom image set'
+                  }}
+                </div>
+                <div class="image-missing-text" *ngIf="!dut.imagePath">
+                  {{ dut.board ? 'Set image in tab' : '—' }}
+                </div>
+                <div
+                  class="cache-mini-label"
+                  *ngIf="getCacheStateForDut(dut) as cst"
+                  [ngClass]="'cache-text-' + cst.status"
+                >
+                  {{ formatCacheSummary(cst) }}
+                </div>
+              </ng-container>
+            </div>
+
+            <div class="col-status">
+              <span
+                class="row-status-pill"
+                [class.pill-action]="dutNeedsAction(dut)"
+                [class.pill-running]="dut.isPreparing && !dutNeedsAction(dut)"
+                [class.pill-pass]="dut.overallStatus === 'pass'"
+                [class.pill-fail]="dut.overallStatus === 'fail'"
+              >
+                {{ getDutStatusLabel(dut) }}
+              </span>
+              <button
+                mat-button
+                color="primary"
+                type="button"
+                class="open-tab-btn"
+                (click)="openDutTab(i + 1)"
+              >
+                Tab →
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </mat-tab>
+
+    <!-- =================================================================== -->
+    <!-- INDIVIDUAL DUT TABS (One Independent Tab Per DUT)                   -->
+    <!-- =================================================================== -->
+    <mat-tab
+      *ngFor="let dut of dutsQueue; let i = index; trackBy: trackByDutId"
+    >
+      <ng-template mat-tab-label>
+        <span
+          class="tab-status-dot"
+          [class.dot-action]="dutNeedsAction(dut)"
+          [class.dot-running]="dut.isPreparing && !dutNeedsAction(dut)"
+          [class.dot-pass]="dut.overallStatus === 'pass'"
+          [class.dot-fail]="dut.overallStatus === 'fail'"
+        ></span>
+        <span class="tab-dut-label">
+          {{ dutDisplayName(dut) }}
+          <span class="tab-dut-model" *ngIf="dut.model || dut.board">
+            ({{ dut.model || dut.board }})
+          </span>
+        </span>
+      </ng-template>
+
+      <div class="tab-scroll-body">
+        <!-- Section 1: Device Identification & Board / Model -->
+        <div class="section-card">
+          <div class="section-title-row">
+            <span class="section-title">1. Device Identification</span>
+            <span
+              class="source-chip"
+              [class.source-chip-manual]="
+                dut.discoverySource === 'manual_required'
+              "
+              [class.source-chip-ok]="dut.discoverySource !== 'manual_required'"
+            >
+              {{ getDiscoverySourceLabel(dut) }}
+            </span>
+          </div>
+
+          <div class="identity-grid">
+            <div class="identity-item" *ngIf="dut.hostname">
+              <span class="identity-label">Hostname</span>
+              <span class="identity-value monospace">{{ dut.hostname }}</span>
+            </div>
+            <div class="identity-item">
+              <span class="identity-label">Servo Serial</span>
+              <span class="identity-value monospace">{{
+                dut.servoSerial || 'Not detected'
+              }}</span>
+            </div>
+            <div class="identity-item">
+              <span class="identity-label">IP Address</span>
+              <span class="identity-value monospace">{{
+                dut.ipAddress || 'Pending DHCP lease'
+              }}</span>
+            </div>
+            <div class="identity-item" *ngIf="dut.macAddress">
+              <span class="identity-label">MAC Address</span>
+              <span class="identity-value monospace">{{ dut.macAddress }}</span>
+            </div>
+          </div>
+
+          <div
+            class="field-warn"
+            *ngIf="dut.hint && (!dut.board || !dut.model || !dut.hasGscSibling)"
+          >
+            {{ dut.hint }}
+          </div>
+
+          <div
+            class="field-error"
+            *ngIf="!dut.hasGscSibling && !dut.hostname"
+          >
+            No GSC (Cr50/Ti50) detected on the USB hub for this servo. Flip the
+            USB-C cable on the DUT or try another USB-C port, then click
+            "Re-scan devices" on the Overview tab.
+          </div>
+
+          <div class="grid-two-cols">
+            <mat-form-field
+              appearance="outline"
+              subscriptSizing="dynamic"
+              class="wizard-autocomplete-field"
+            >
+              <mat-label>Board</mat-label>
+              <input
+                #tabBoardInput
+                #tabBoardTrigger="matAutocompleteTrigger"
+                matInput
+                type="text"
+                placeholder="Type or select board"
+                [value]="
+                  getAutocompleteDisplayValue('board:' + dut.id, dut.board)
+                "
+                [disabled]="loadingBoards || dut.isPreparing"
+                [matAutocomplete]="tabBoardAuto"
+                (input)="onAutocompleteInput('board:' + dut.id, $event)"
+                (blur)="
+                  onDutBoardBlur(dut, tabBoardInput, tabBoardTrigger.panelOpen)
+                "
+                (keydown.enter)="
+                  onAutocompleteEnter(tabBoardInput, tabBoardTrigger)
+                "
+              />
+              <mat-icon matSuffix class="autocomplete-chevron">
+                arrow_drop_down
+              </mat-icon>
+              <mat-autocomplete
+                #tabBoardAuto="matAutocomplete"
+                panelWidth="auto"
+                (optionSelected)="
+                  onDutBoardOptionSelected(
+                    dut,
+                    $event.option.value,
+                    tabBoardInput
+                  )
+                "
+                (closed)="onDutBoardPanelClosed(dut, tabBoardInput)"
+              >
+                <mat-option
+                  *ngFor="
+                    let opt of getFilteredAutocompleteOptions(
+                      'board:' + dut.id,
+                      boardOptions
+                    );
+                    trackBy: trackBySelectableOption
+                  "
+                  [value]="opt.text"
+                >
+                  {{ opt.text }}
+                </mat-option>
+              </mat-autocomplete>
+            </mat-form-field>
+
+            <mat-form-field
+              appearance="outline"
+              subscriptSizing="dynamic"
+              class="wizard-autocomplete-field"
+              [matTooltip]="!dut.board ? 'Please select a board first' : ''"
+              matTooltipPosition="below"
+            >
+              <mat-label>Model</mat-label>
+              <input
+                #tabModelInput
+                #tabModelTrigger="matAutocompleteTrigger"
+                matInput
+                type="text"
+                placeholder="Type or select model"
+                [value]="
+                  getAutocompleteDisplayValue('model:' + dut.id, dut.model)
+                "
+                [disabled]="
+                  !dut.board ||
+                  isLoadingModelsForBoard(dut.board) ||
+                  dut.isPreparing
+                "
+                [matAutocomplete]="tabModelAuto"
+                (input)="onAutocompleteInput('model:' + dut.id, $event)"
+                (blur)="
+                  onDutModelBlur(dut, tabModelInput, tabModelTrigger.panelOpen)
+                "
+                (keydown.enter)="
+                  onAutocompleteEnter(tabModelInput, tabModelTrigger)
+                "
+              />
+              <mat-icon matSuffix class="autocomplete-chevron">
+                arrow_drop_down
+              </mat-icon>
+              <mat-autocomplete
+                #tabModelAuto="matAutocomplete"
+                panelWidth="auto"
+                (optionSelected)="
+                  onDutModelOptionSelected(
+                    dut,
+                    $event.option.value,
+                    tabModelInput
+                  )
+                "
+                (closed)="onDutModelPanelClosed(dut, tabModelInput)"
+              >
+                <mat-option
+                  *ngFor="
+                    let opt of getFilteredAutocompleteOptions(
+                      'model:' + dut.id,
+                      getModelOptionsForBoard(dut.board)
+                    );
+                    trackBy: trackBySelectableOption
+                  "
+                  [value]="opt.text"
+                >
+                  {{ opt.text }}
+                </mat-option>
+              </mat-autocomplete>
+            </mat-form-field>
+          </div>
+        </div>
+
+        <!-- Section 2: Recovery Image (ChromeOS Beta or Android Desktop) -->
+        <div class="section-card">
+          <div class="section-title-row">
+            <span class="section-title">
+              {{
+                isAndroidOs
+                  ? '2. Android Desktop Recovery Image — ' +
+                    (selectedAndroidBranch || 'Latest') +
+                    ' • ' +
+                    selectedAndroidImageTypeLabel
+                  : '2. ChromeOS Recovery Image (Beta)'
+              }}
+            </span>
+            <div class="external-links">
+              <span
+                class="cache-badge-inline"
+                *ngIf="getCacheStateForDut(dut) as cst"
+                [ngClass]="'cache-inline-' + cst.status"
+              >
+                {{ formatCacheSummary(cst) }}
+              </span>
+              <a
+                [href]="getGoldenEyeUrl(dut)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ext-link"
+              >
+                {{ isAndroidOs ? 'Android Build ↗' : 'GoldenEye Live Builds ↗' }}
+              </a>
+              <a
+                *ngIf="dut.gcsBrowserUrl"
+                [href]="dut.gcsBrowserUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ext-link"
+              >
+                {{ isAndroidOs ? 'Android Build Explorer ↗' : 'Pantheon GCS Bucket ↗' }}
+              </a>
+            </div>
+          </div>
+
+          <div class="version-lookup-row">
+            <mat-form-field appearance="outline" class="version-field">
+              <mat-label>{{ isAndroidOs ? 'Android Build ID' : 'Beta ChromeOS Version' }}</mat-label>
+              <input
+                matInput
+                [(ngModel)]="dut.chromeosVersion"
+                [placeholder]="isAndroidOs ? 'e.g. 16959630' : 'e.g. 16883.10.0'"
+                [disabled]="dut.isPreparing || (!dut.board && (!isAndroidOs || !dut.model))"
+                (keyup.enter)="onLookupVersionClicked(dut)"
+              />
+            </mat-form-field>
+
+            <button
+              mat-stroked-button
+              type="button"
+              class="lookup-btn"
+              (click)="onLookupVersionClicked(dut)"
+              [disabled]="(!dut.board && (!isAndroidOs || !dut.model)) || dut.isResolvingImage || dut.isPreparing"
+            >
+              <mat-icon>search</mat-icon>
+              <span>{{
+                dut.isResolvingImage
+                  ? 'Resolving...'
+                  : isAndroidOs
+                  ? 'Find Android Image'
+                  : 'Find Beta Image'
+              }}</span>
+            </button>
+          </div>
+
+          <mat-form-field appearance="outline" class="w-full">
+            <mat-label>{{
+              isAndroidOs
+                ? 'Recovery Image URL (.zip / .bin / Build Explorer / GCS)'
+                : 'Recovery Image GCS Path or URL (.bin)'
+            }}</mat-label>
+            <input
+              matInput
+              [ngModel]="dut.imagePath"
+              (ngModelChange)="onDutImagePathChanged(dut, $event)"
+              [placeholder]="
+                isAndroidOs
+                  ? 'http://192.168.100.1:8082/download/android-build/builds/<bid>/<target>/attempts/latest/artifacts/signed/android-desktop_signed_recovery_image.bin.zip'
+                  : 'gs://chromeos-releases/beta-channel/<board>/<version>/chromeos_..._recovery_beta-channel_...bin'
+              "
+              [disabled]="dut.isPreparing"
+            />
+            <mat-hint *ngIf="dut.imageResolveHint">{{
+              dut.imageResolveHint
+            }}</mat-hint>
+          </mat-form-field>
+        </div>
+
+        <!-- Section 3: Independent Execution, Stage Badges & Streaming Console -->
+        <div class="section-card">
+          <div class="section-title-row">
+            <span class="section-title">
+              3. Lockdown, OS Recovery &amp; Verification
+            </span>
+            <div class="action-btns">
+              <button
+                *ngIf="dut.isPreparing"
+                mat-stroked-button
+                color="warn"
+                type="button"
+                (click)="onCancelPreparationClicked(dut)"
+              >
+                Stop
+              </button>
+              <button
+                mat-raised-button
+                color="primary"
+                type="button"
+                (click)="startPreparationForDut(dut)"
+                [disabled]="!canStartPrepareDut(dut)"
+              >
+                {{
+                  dut.isPreparing
+                    ? 'Preparing DUT...'
+                    : dut.overallStatus === 'fail'
+                    ? 'Retry Preparation'
+                    : dut.overallStatus === 'pass'
+                    ? 'Re-run Preparation'
+                    : 'Prepare This DUT'
+                }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Stage Status Badges (5 Stages) -->
+          <div class="status-badges-row">
+            <div class="status-badge" [ngClass]="'badge-' + dut.lockdownStatus">
+              <span class="status-dot"></span>
+              <span class="status-name">1. FW Keys &amp; WP:</span>
+              <span class="status-val">{{
+                dut.lockdownStatus | uppercase
+              }}</span>
+            </div>
+
+            <div class="status-badge" [ngClass]="'badge-' + dut.usbFlashStatus">
+              <span class="status-dot"></span>
+              <span class="status-name">2. Flash USB:</span>
+              <span class="status-val">{{
+                dut.usbFlashStatus | uppercase
+              }}</span>
+            </div>
+
+            <div class="status-badge" [ngClass]="'badge-' + dut.recoveryStatus">
+              <span class="status-dot"></span>
+              <span class="status-name">3. OS Recovery:</span>
+              <span class="status-val">{{
+                dut.recoveryStatus | uppercase
+              }}</span>
+            </div>
+
+            <div
+              class="status-badge"
+              [ngClass]="'badge-' + dut.rebootPingStatus"
+            >
+              <span class="status-dot"></span>
+              <span class="status-name">4. Verify Ping:</span>
+              <span class="status-val">{{
+                dut.rebootPingStatus | uppercase
+              }}</span>
+            </div>
+
+            <div class="status-badge" [ngClass]="'badge-' + dut.ccdLockStatus">
+              <span class="status-dot"></span>
+              <span class="status-name">5. CCD Lock:</span>
+              <span class="status-val">{{
+                dut.ccdLockStatus | uppercase
+              }}</span>
+            </div>
+          </div>
+
+          <!-- Manual Recovery Handoff Banner (when CCD is already locked) -->
+          <div
+            class="manual-handoff-banner"
+            *ngIf="
+              dut.overallStatus === 'pass' && dut.recoveryStatus === 'skipped'
+            "
+          >
+            <mat-icon>usb</mat-icon>
+            <div class="manual-handoff-text">
+              <div class="manual-handoff-title">
+                USB Recovery Drive Ready — Proceed Manually on DUT
+              </div>
+              <div class="manual-handoff-desc">
+                CCD is already locked and the
+                {{
+                  (dut.preparedOsType || selectedOsType) === 'android'
+                    ? 'Android Desktop'
+                    : 'Beta ChromeOS'
+                }}
+                recovery USB drive is attached to this DUT. Press
+                <strong>Esc + Refresh (F3) + Power</strong> on the DUT to run
+                {{
+                  (dut.preparedOsType || selectedOsType) === 'android'
+                    ? 'Android Desktop Recovery'
+                    : 'ChromeOS Recovery'
+                }},
+                then unplug the Servo USB-C cable once recovery finishes to
+                reboot.
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Confirmation Banner (Testlab Physical Presence) -->
+          <div
+            class="confirm-action-banner"
+            *ngIf="dut.awaitingUserConfirmation && dut.isPreparing"
+          >
+            <div class="confirm-banner-content">
+              <mat-icon>power_settings_new</mat-icon>
+              <div class="confirm-banner-text">
+                <div class="confirm-banner-title">
+                  Physical Presence Required — Find the Device Power Button
+                </div>
+                <div class="confirm-banner-desc">
+                  {{
+                    dut.confirmationPrompt ||
+                      'Please locate the device power button, then click Continue when ready.'
+                  }}
+                </div>
+              </div>
+            </div>
+            <button
+              mat-raised-button
+              color="primary"
+              type="button"
+              class="confirm-continue-btn"
+              [disabled]="dut.sendingConfirmation"
+              (click)="onConfirmContinueClicked(dut)"
+            >
+              {{
+                dut.sendingConfirmation
+                  ? 'Continuing...'
+                  : 'Continue — Disable Testlab'
+              }}
+            </button>
+          </div>
+
+          <!-- Physical Power Button Action Banner -->
+          <div class="pp-alert-banner" *ngIf="dut.powerButtonPromptActive">
+            <mat-icon>touch_app</mat-icon>
+            <span>
+              Action Required: Tap the physical power button on this DUT
+              whenever prompted below!
+            </span>
+          </div>
+
+          <!-- Streaming Console Output -->
+          <div class="console-box" *ngIf="dut.consoleLogs">
+            <div [innerHTML]="dut.consoleLogs"></div>
+          </div>
+        </div>
+      </div>
+    </mat-tab>
+  </mat-tab-group>
+
+  <!-- Footer Actions -->
+  <div class="wizard-footer">
+    <div class="footer-left">
+      <button
+        *ngIf="selectedTabIndex > 0"
+        mat-stroked-button
+        type="button"
+        (click)="openDutTab(0)"
+      >
+        ← Overview
+      </button>
+      <span class="footer-status-text" *ngIf="anyPreparing">
+        {{ runningCount }} preparation(s) running in parallel...
+      </span>
+    </div>
+
+    <div class="footer-right">
+      <button mat-stroked-button type="button" (click)="onCloseClicked()">
+        {{ anyDutPrepared ? 'Done' : 'Close' }}
+      </button>
+    </div>
+  </div>
+</div>

@@ -10,6 +10,16 @@
     </button>
 
     <button
+      *ngIf="chromestopFeaturesEnabled"
+      mat-raised-button
+      color="accent"
+      [disabled]="loading"
+      (click)="onOpenDogfoodWizard()"
+    >
+      Prepare for Dogfooding
+    </button>
+
+    <button
       mat-raised-button
       [disabled]="!isDUTSelected || loading"
       (click)="onUnEnrollClicked()"

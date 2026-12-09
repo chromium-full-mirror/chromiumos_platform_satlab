@@ -414,3 +414,15 @@
   display: inline-flex !important;
   align-items: center !important;
 }
+
+.chromestop-feature-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  .feature-desc {
+    margin: 0 0 0 28px;
+    font-size: 13px;
+    color: $color-text-secondary;
+  }
+}

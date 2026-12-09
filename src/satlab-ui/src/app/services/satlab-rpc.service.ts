@@ -96,6 +96,14 @@ import {
   TaskBuildLinkRequest,
   CheckDutReadinessRequest,
   EnrollDutFromWizardRequest,
+  DetectDogfoodDutsRequest,
+  ListDogfoodAndroidBranchesRequest,
+  DogfoodRecoveryImageRequest,
+  PrefetchDogfoodImageRequest,
+  PrepareDutForDogfoodRequest,
+  PrepareDutForDogfoodResponse,
+  FeatureFlagsRequest,
+  SetFeatureFlagsRequest,
 } from './satlabrpc_pb';
 import {Injectable} from '@angular/core';
 import {
@@ -1008,7 +1016,7 @@ export class SatlabRpcService {
       .setServoSerial(p.servoSerial)
       .setMessage(p.message);
 
-    this.client.sendMessageToCCDSession(req, {});
+    return this.client.sendMessageToCCDSession(req, {});
   }
 
   private toDims(servoRequired: boolean, input?: IDims) {
@@ -1207,6 +1215,190 @@ export class SatlabRpcService {
       hostname: res.getHostname(),
       ipAddress: res.getIpAddress(),
       deployTaskUrl: res.getDeployTaskUrl(),
+    };
+  }
+
+  public async detectDogfoodDuts(): Promise<
+    {
+      servoSerial: string;
+      deviceType: string;
+      hasGscSibling: boolean;
+      ipAddress: string;
+      macAddress: string;
+      board: string;
+      model: string;
+      discoverySource: string;
+      hint: string;
+    }[]
+  > {
+    const req = new DetectDogfoodDutsRequest();
+    const res = await this.client.detectDogfoodDuts(req, {});
+
+    return res.getDutsList().map(d => ({
+      servoSerial: d.getServoSerial(),
+      deviceType: d.getDeviceType(),
+      hasGscSibling: d.getHasGscSibling(),
+      ipAddress: d.getIpAddress(),
+      macAddress: d.getMacAddress(),
+      board: d.getBoard(),
+      model: d.getModel(),
+      discoverySource: d.getDiscoverySource(),
+      hint: d.getHint(),
+    }));
+  }
+
+  public async listDogfoodAndroidBranches(): Promise<{
+    branches: {
+      milestone: string;
+      branch: string;
+      supportsSignedUser: boolean;
+    }[];
+    source: string;
+  }> {
+    const req = new ListDogfoodAndroidBranchesRequest();
+    const res = await this.client.listDogfoodAndroidBranches(req, {});
+    return {
+      branches: res.getBranchesList().map(b => ({
+        milestone: b.getMilestone(),
+        branch: b.getBranch(),
+        supportsSignedUser: b.getSupportsSignedUser(),
+      })),
+      source: res.getSource(),
+    };
+  }
+
+  public async getDogfoodRecoveryImage(p: {
+    board: string;
+    model?: string;
+    channel?: string;
+    chromeosVersion?: string;
+    osType?: string;
+    androidBranch?: string;
+    androidImageType?: string;
+  }) {
+    const req = new DogfoodRecoveryImageRequest()
+      .setBoard(p.board)
+      .setModel(p.model ?? '')
+      .setChannel(p.channel ?? 'beta')
+      .setChromeosVersion(p.chromeosVersion ?? '')
+      .setOsType(p.osType ?? '')
+      .setAndroidBranch(p.androidBranch ?? '')
+      .setAndroidImageType(p.androidImageType ?? '');
+
+    const res = await this.client.dogfoodRecoveryImage(req, {});
+    return {
+      chromeosVersion: res.getChromeosVersion(),
+      imageGcsPath: res.getImageGcsPath(),
+      devserverUrl: res.getDevserverUrl(),
+      goldeneyeUrl: res.getGoldeneyeUrl(),
+      gcsBrowserUrl: res.getGcsBrowserUrl(),
+      androidBranch: res.getAndroidBranch(),
+      androidTarget: res.getAndroidTarget(),
+      source: res.getSource(),
+    };
+  }
+
+  public async prefetchDogfoodImage(p: {
+    image: string;
+    startIfMissing: boolean;
+  }): Promise<{
+    status: string;
+    bytesDownloaded: number;
+    totalBytes: number;
+    error: string;
+  }> {
+    const req = new PrefetchDogfoodImageRequest()
+      .setImage(p.image)
+      .setStartIfMissing(p.startIfMissing);
+
+    const res = await this.client.prefetchDogfoodImage(req, {});
+    return {
+      status: res.getStatus(),
+      bytesDownloaded: res.getBytesDownloaded(),
+      totalBytes: res.getTotalBytes(),
+      error: res.getError(),
+    };
+  }
+
+  public prepareDutForDogfood(p: {
+    servoSerial: string;
+    hostname?: string;
+    board: string;
+    model: string;
+    ipAddress?: string;
+    macAddress?: string;
+    image: string;
+    waitMinutes?: number;
+    osType?: string;
+    androidImageType?: string;
+    onData: (ev: {
+      message: string;
+      stage: string;
+      stageStatus: string;
+      done: boolean;
+      success: boolean;
+      ipAddress: string;
+      awaitingUserConfirmation: boolean;
+    }) => void;
+    onError: (e: unknown) => void;
+    finalize: () => void;
+  }): grpcWeb.ClientReadableStream<PrepareDutForDogfoodResponse> {
+    const req = new PrepareDutForDogfoodRequest()
+      .setServoSerial(p.servoSerial)
+      .setHostname(p.hostname ?? '')
+      .setBoard(p.board)
+      .setModel(p.model)
+      .setIpAddress(p.ipAddress ?? '')
+      .setMacAddress(p.macAddress ?? '')
+      .setImage(p.image)
+      .setWaitMinutes(p.waitMinutes ?? 0)
+      .setOsType(p.osType ?? '')
+      .setAndroidImageType(p.androidImageType ?? '');
+
+    const stream = (
+      this.client.prepareDutForDogfood(
+        req,
+        {}
+      ) as unknown as grpcWeb.ClientReadableStream<PrepareDutForDogfoodResponse>
+    )
+      .on('error', (e: unknown) => p.onError(e))
+      .on('data', (resp: PrepareDutForDogfoodResponse) =>
+        p.onData({
+          message: resp.getMessage(),
+          stage: resp.getStage(),
+          stageStatus: resp.getStageStatus(),
+          done: resp.getDone(),
+          success: resp.getSuccess(),
+          ipAddress: resp.getIpAddress(),
+          awaitingUserConfirmation: resp.getAwaitingUserConfirmation(),
+        })
+      )
+      .on('end', () => p.finalize());
+
+    return stream;
+  }
+
+  public async getFeatureFlags(): Promise<{
+    chromestopFeatures: boolean;
+    chromestopFeaturesAvailable: boolean;
+  }> {
+    const req = new FeatureFlagsRequest();
+    const resp = await this.client.featureFlags(req, {});
+    return {
+      chromestopFeatures: resp.getChromestopFeatures(),
+      chromestopFeaturesAvailable: resp.getChromestopFeaturesAvailable(),
+    };
+  }
+
+  public async setFeatureFlags(p: {
+    chromestopFeatures: boolean;
+  }): Promise<{chromestopFeatures: boolean}> {
+    const req = new SetFeatureFlagsRequest().setChromestopFeatures(
+      p.chromestopFeatures
+    );
+    const resp = await this.client.setFeatureFlags(req, {});
+    return {
+      chromestopFeatures: resp.getChromestopFeatures(),
     };
   }
 }

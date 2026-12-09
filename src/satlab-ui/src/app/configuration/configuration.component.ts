@@ -19,6 +19,8 @@ const defaultBoto: IBoto = {
   bucket: '',
 };
 
+const INTERNAL_SATLAB_BUCKET = 'chromeos-satlab-internal-users';
+
 @Component({
   selector: 'app-configuration',
   templateUrl: './configuration.component.html',
@@ -66,6 +68,11 @@ export class ConfigurationComponent implements OnInit, OnDestroy {
   // user already replaced must not touch the UI of the current one.
   private authAttempt = 0;
 
+  // Persistent Chromestop feature flag (visible only on chromeos-satlab-internal-users).
+  protected chromestopFeaturesEnabled = false;
+  protected chromestopFeaturesAvailable = false;
+  protected chromestopFeaturesLoading = false;
+
   constructor(
     private service: SatlabRpcService,
     private auth: AuthService,
@@ -76,11 +83,79 @@ export class ConfigurationComponent implements OnInit, OnDestroy {
   async ngOnInit() {
     this.isAuthenticated = await this.auth.isLoggedIn();
     this.loadConfiguration();
+    this.loadFeatureFlags();
   }
 
   ngOnDestroy() {
     this.isDestroyed = true;
     this.stopPolling();
+  }
+
+  protected get showChromestopFeaturesCard(): boolean {
+    return (
+      this.chromestopFeaturesAvailable &&
+      this.sanitizeBucketName(this.boto.bucket || '').toLowerCase() ===
+        INTERNAL_SATLAB_BUCKET
+    );
+  }
+
+  protected async loadFeatureFlags() {
+    if (!this.service.getFeatureFlags) {
+      return;
+    }
+    this.chromestopFeaturesLoading = true;
+    try {
+      const resp = await this.service.getFeatureFlags();
+      if (this.isDestroyed) {
+        return;
+      }
+      this.chromestopFeaturesEnabled = resp.chromestopFeatures;
+      this.chromestopFeaturesAvailable = resp.chromestopFeaturesAvailable;
+    } catch {
+      if (!this.isDestroyed) {
+        this.chromestopFeaturesEnabled = false;
+        this.chromestopFeaturesAvailable = false;
+      }
+    } finally {
+      if (!this.isDestroyed) {
+        this.chromestopFeaturesLoading = false;
+      }
+    }
+  }
+
+  protected async onToggleChromestopFeatures(checked: boolean) {
+    const previous = this.chromestopFeaturesEnabled;
+    this.chromestopFeaturesEnabled = checked;
+    this.chromestopFeaturesLoading = true;
+    try {
+      const resp = await this.service.setFeatureFlags({
+        chromestopFeatures: checked,
+      });
+      if (this.isDestroyed) {
+        return;
+      }
+      this.chromestopFeaturesEnabled = resp.chromestopFeatures;
+      this.notification.info(
+        resp.chromestopFeatures
+          ? 'Chromestop features enabled.'
+          : 'Chromestop features disabled.',
+        {dismiss: true}
+      );
+    } catch (e: unknown) {
+      if (this.isDestroyed) {
+        return;
+      }
+      this.chromestopFeaturesEnabled = previous;
+      const msg = e instanceof Error ? e.message : String(e);
+      this.notification.error(
+        `Failed to update Chromestop features: ${msg}`,
+        {dismiss: true}
+      );
+    } finally {
+      if (!this.isDestroyed) {
+        this.chromestopFeaturesLoading = false;
+      }
+    }
   }
 
   protected loadConfiguration() {

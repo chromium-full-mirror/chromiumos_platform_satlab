@@ -348,6 +348,25 @@
   <div class="configuration-wrapper">
     <app-wifi-config></app-wifi-config>
   </div>
+
+  <div class="configuration-wrapper" *ngIf="showChromestopFeaturesCard">
+    <div class="header">
+      <p class="title">Chromestop Features</p>
+    </div>
+    <div class="chromestop-feature-row">
+      <mat-checkbox
+        [checked]="chromestopFeaturesEnabled"
+        [disabled]="chromestopFeaturesLoading"
+        (change)="onToggleChromestopFeatures($event.checked)"
+      >
+        Enable Chromestop features
+      </mat-checkbox>
+      <p class="feature-desc">
+        Show Chromestop workflows (such as Prepare for Dogfooding) on the Manage
+        DUTs page. Saved persistently on this Satlab device.
+      </p>
+    </div>
+  </div>
 </div>
 
 <!-- Google OAuth Device Flow Modal -->
