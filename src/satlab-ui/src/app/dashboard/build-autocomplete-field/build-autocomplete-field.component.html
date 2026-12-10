@@ -44,7 +44,7 @@
             *ngIf="isCycleBuild(build)"
             class="build-cycle-tag"
             data-testid="build-cycle-tag"
-            >(cycle)</span
+            >(Assigned)</span
           >
         </span>
       </mat-option>
@@ -56,7 +56,7 @@
       [attr.data-testid]="overrideCueTestId || null"
     >
       <mat-icon class="field-icon override-icon shrink-0">warning_amber</mat-icon>
-      <span>Overrides cycle build <strong>{{ trimmedCycleBuild() }}</strong></span>
+      <span>Overrides assigned build <strong>{{ trimmedCycleBuild() }}</strong></span>
       <button
         type="button"
         class="field-link-btn cursor-pointer text-xs font-medium"
@@ -97,7 +97,7 @@
             *ngIf="state().buildsError; else buildsReadyCaptionTpl"
           >
             Couldn't load builds on
-            <span class="branch-name">{{ state().activeBranch }}</span>. Type a
+            <span class="branch-name">{{ state().activeBranch }}</span>. Enter a
             build ID above.
             <button
               type="button"
@@ -117,7 +117,7 @@
             </ng-container>
             <ng-template #emptyBuildsCaptionTpl>
               No recent builds found on
-              <span class="branch-name">{{ state().activeBranch }}</span>. Type
+              <span class="branch-name">{{ state().activeBranch }}</span>. Enter
               a build ID above.
             </ng-template>
           </ng-template>
@@ -125,7 +125,7 @@
       </ng-container>
       <ng-template #noBranchCaptionTpl>
         <ng-container *ngIf="state().resolvingBranch; else fallbackCaptionTpl">
-          Finding branch for cycle build...
+          Loading recent builds...
         </ng-container>
         <ng-template #fallbackCaptionTpl>{{ noBranchCaption() }}</ng-template>
       </ng-template>

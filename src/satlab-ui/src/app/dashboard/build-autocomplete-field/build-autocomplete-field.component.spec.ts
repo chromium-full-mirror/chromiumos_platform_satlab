@@ -364,28 +364,30 @@ describe('BuildAutocompleteFieldComponent', () => {
           branchResolveFailed: true,
           canSwitchBranch: true,
         })
-      ).toContain('Browse by branch');
+      ).toBe(
+        "Couldn't load build suggestions. Browse by branch or enter a build ID."
+      );
       expect(
         computeNoBranchCaption({
           ...INITIAL_SUGGESTION_STATE,
           branchResolveFailed: true,
           canSwitchBranch: false,
         })
-      ).toBe("Couldn't resolve cycle branch. Type a build ID above.");
+      ).toBe("Couldn't load build suggestions. Enter a build ID above.");
       expect(
         computeNoBranchCaption({
           ...INITIAL_SUGGESTION_STATE,
           branchResolveFailed: false,
           canSwitchBranch: true,
         })
-      ).toBe('Browse builds by branch or type a build ID.');
+      ).toBe('Browse builds by branch or enter a build ID.');
       expect(
         computeNoBranchCaption({
           ...INITIAL_SUGGESTION_STATE,
           branchResolveFailed: false,
           canSwitchBranch: false,
         })
-      ).toBe('Type a build ID above.');
+      ).toBe('Enter a build ID above.');
     });
   });
 
@@ -463,8 +465,9 @@ describe('BuildAutocompleteFieldComponent', () => {
     const opts = panelOptions(input);
     expect(opts.length).toBe(3);
     expect(opts[1].textContent).toContain('15200215');
-    expect(opts[1].textContent).toContain('(cycle)');
-    expect(opts[0].textContent).not.toContain('(cycle)');
+    expect(opts[1].textContent).toContain('(Assigned)');
+    expect(opts[0].textContent).not.toContain('(Assigned)');
+    expect(opts[1].textContent).not.toContain('cycle');
 
     // Typing a different substring filters case-insensitively.
     const emitted: string[] = [];
@@ -671,8 +674,8 @@ describe('BuildAutocompleteFieldComponent', () => {
     suggestionsSpy.getAndroidBuildBranch.and.returnValue(of('   '));
     fixture.componentRef.setInput('cycleBuild', '15200215');
     fixture.detectChanges();
-    expect(query(el, 'build-suggestions-caption')?.textContent).toContain(
-      "Couldn't resolve cycle branch"
+    expect(query(el, 'build-suggestions-caption')?.textContent?.trim()).toBe(
+      "Couldn't load build suggestions. Browse by branch or enter a build ID."
     );
     expect(query(el, 'branch-picker')).not.toBeNull();
 
@@ -686,6 +689,9 @@ describe('BuildAutocompleteFieldComponent', () => {
     expect(query(el, 'build-suggestions-caption')?.textContent).toContain(
       "Couldn't load builds on arsp-recovered"
     );
+    expect(
+      query(el, 'build-suggestions-caption')?.textContent?.replace(/\s+/g, ' ')
+    ).toContain('Enter a build ID above.');
 
     // Retry button focuses build input (U9), retries listBuilds on active branch, and recovers.
     suggestionsSpy.listBuilds.and.returnValue(of(['15200216']));
@@ -705,7 +711,7 @@ describe('BuildAutocompleteFieldComponent', () => {
     fixture.componentRef.setInput('cycleBuild', '15200217');
     fixture.detectChanges();
     expect(query(el, 'build-suggestions-caption')?.textContent?.trim()).toBe(
-      "Couldn't resolve cycle branch. Type a build ID above."
+      "Couldn't load build suggestions. Enter a build ID above."
     );
   });
 
@@ -826,6 +832,10 @@ describe('BuildAutocompleteFieldComponent', () => {
     expect(query(el, 'build-suggestions-caption')?.textContent).toContain(
       'No recent builds found on arsp-27Q1'
     );
+    expect(
+      query(el, 'build-suggestions-caption')?.textContent?.replace(/\s+/g, ' ')
+    ).toContain('Enter a build ID above.');
+    expect(el.textContent).not.toContain('Type a');
 
     // Pending branch list cancelled by switchMap on second open after error (kills UI-M33).
     const pendingB1$ = new Subject<string[]>();
@@ -883,6 +893,32 @@ describe('BuildAutocompleteFieldComponent', () => {
     expect(pendingBranches$.observed).toBeFalse();
   });
 
+  it('says it is loading recent builds, without cycle wording, while the branch of the assigned build resolves', () => {
+    const pendingResolve$ = new Subject<string>();
+    const {fixture, el} = setup(
+      {
+        board: 'brya',
+        model: 'vell',
+        targets: ['brya-target'],
+        cycleBuild: '15200215',
+      },
+      spy => {
+        spy.getAndroidBuildBranch.and.returnValue(
+          pendingResolve$.asObservable()
+        );
+      }
+    );
+
+    const caption = query(el, 'build-suggestions-caption')!;
+    expect(caption.textContent?.trim()).toBe('Loading recent builds...');
+
+    pendingResolve$.next('git_main');
+    pendingResolve$.complete();
+    fixture.detectChanges();
+    expect(caption.textContent).not.toContain('Loading recent builds...');
+    expect(caption.textContent).toContain('git_main');
+  });
+
   it('emits resetToCycle without ml-1 and renders neutral empty-branch hint', () => {
     const {fixture, el} = setup(
       {
@@ -903,7 +939,7 @@ describe('BuildAutocompleteFieldComponent', () => {
     let resetCount = 0;
     fixture.componentInstance.resetToCycle.subscribe(() => resetCount++);
     expect(query(el, 'os-build-override-cue')?.textContent).toContain(
-      'Overrides cycle build 15200215'
+      'Overrides assigned build 15200215'
     );
     const resetBtn = query<HTMLButtonElement>(el, 'os-build-reset-btn')!;
     expect(resetBtn.classList.contains('ml-1')).toBeFalse();

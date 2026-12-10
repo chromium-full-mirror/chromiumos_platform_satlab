@@ -129,6 +129,20 @@ describe('presets-proto-mapper', () => {
       cliPreview: 'satlab run -desktop=true -cft=true',
     });
 
+    // Empty links have nothing to open or report and are dropped here, so no
+    // result view shows a chip or a Technical details row for them.
+    const blankLinks = new LaunchPresetResponse()
+      .setPresetId('p-gts')
+      .setBuildLinksList(['', 'https://ci.chromium.org/ui/b/102', '   ']);
+    expect(toLaunchPresetResult(blankLinks).buildLinks).toEqual([
+      'https://ci.chromium.org/ui/b/102',
+    ]);
+    expect(
+      toLaunchAssignmentPresetsResult(
+        new LaunchAssignmentPresetsResponse().setResultsList([blankLinks])
+      ).results[0].buildLinks
+    ).toEqual(['https://ci.chromium.org/ui/b/102']);
+
     const bulkProto = new LaunchAssignmentPresetsResponse()
       .setResultsList([launchProto])
       .setErrorsList(['p-gts: pool empty'])

@@ -90,7 +90,7 @@ describe('BuildLinkChipComponent', () => {
     expect(link?.getAttribute('title')).toBe(LUCI_URL);
     expect(link?.getAttribute('target')).toBe('_blank');
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
-    expect(link?.textContent).toContain('LUCI build b8723419901');
+    expect(link?.textContent).toContain('Job b8723419901');
   });
 
   it('transitions live from resolving spinner to ready LUCI link without leaking Swarming URL', () => {
@@ -105,7 +105,7 @@ describe('BuildLinkChipComponent', () => {
     );
     expect(resolving).not.toBeNull();
     expect(resolving?.getAttribute('aria-live')).toBe('polite');
-    expect(resolving?.textContent).toContain('Waiting for LUCI build...');
+    expect(resolving?.textContent).toContain('Waiting for job link...');
     expect(resolving?.querySelector('mat-spinner')).not.toBeNull();
     expect(el(fixture).querySelector('a')).toBeNull();
     expect(el(fixture).textContent).not.toContain('scheduke-admin-task');
@@ -121,7 +121,7 @@ describe('BuildLinkChipComponent', () => {
     );
     expect(link).not.toBeNull();
     expect(link?.getAttribute('href')).toBe(LUCI_URL);
-    expect(link?.textContent).toContain('LUCI build b8723419901');
+    expect(link?.textContent).toContain('Job b8723419901');
   });
 
   it('renders fallback text with aria-live, updated copy/title, and suppresses aria-live when announceUpdates is false', () => {
@@ -133,9 +133,9 @@ describe('BuildLinkChipComponent', () => {
     expect(fallback).not.toBeNull();
     expect(fallback?.getAttribute('aria-live')).toBe('polite');
     expect(fallback?.getAttribute('title')).toBe(
-      'Unable to resolve build link right now. Open View jobs to check status.'
+      "Job link isn't ready yet. Open View Jobs to check status."
     );
-    expect(fallback?.textContent?.trim()).toBe('Queued \u2014 check View jobs');
+    expect(fallback?.textContent?.trim()).toBe('Queued \u2014 check View Jobs');
     expect(el(fixture).querySelector('a')).toBeNull();
     expect(el(fixture).innerHTML).not.toContain('scheduke-admin-task');
     expect(el(fixture).innerHTML).not.toContain('chromeos-swarming');
@@ -169,17 +169,17 @@ describe('BuildLinkChipComponent', () => {
     expect(
       el(fixture).querySelector('[data-testid="labqual-link-fallback"]')
         ?.textContent
-    ).toContain('Queued \u2014 check View jobs');
+    ).toContain('Queued \u2014 check View Jobs');
 
     fixture.componentInstance.url = LUCI_URL;
     fixture.detectChanges();
     expect(
       el(fixture).querySelector('[data-testid="labqual-build-link"]')
         ?.textContent
-    ).toContain('LUCI build b8723419901');
+    ).toContain('Job b8723419901');
   });
 
-  it('renders unsafe non-HTTPS warning with custom testid and normalizes null url', () => {
+  it('renders a neutral "unavailable" chip for an unsafe link without its raw URL, with custom testid, and normalizes null url', () => {
     const fixture = setup(
       'javascript:alert(1)',
       rawUrl => of({status: 'unsafe', rawUrl}),
@@ -187,9 +187,12 @@ describe('BuildLinkChipComponent', () => {
     );
 
     const unsafe = el(fixture).querySelector('[data-testid="custom-unsafe"]');
-    expect(unsafe?.textContent).toContain(
-      'Blocked non-HTTPS link: javascript:alert(1)'
+    expect(unsafe?.textContent?.trim()).toBe(
+      'Job link unavailable \u2014 check View Jobs'
     );
+    expect(unsafe?.classList.contains('link-status')).toBeTrue();
+    expect(el(fixture).innerHTML).not.toContain('javascript:');
+    expect(el(fixture).textContent).not.toContain('Blocked');
     expect(el(fixture).querySelector('a')).toBeNull();
 
     fixture.componentInstance.url = null as unknown as string;
@@ -275,6 +278,6 @@ describe('BuildLinkChipComponent', () => {
     expect(
       el(fixture).querySelector('[data-testid="labqual-build-link"]')
         ?.textContent
-    ).toContain('LUCI build b8723419901');
+    ).toContain('Job b8723419901');
   }));
 });

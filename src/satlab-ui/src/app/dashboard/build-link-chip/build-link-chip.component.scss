@@ -43,11 +43,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   line-height: 18px;
 }
 
-.status-text,
-.unsafe-link-text {
+.status-text {
   overflow-wrap: anywhere;
-}
-
-.unsafe-link-text {
-  color: #b06000;
 }

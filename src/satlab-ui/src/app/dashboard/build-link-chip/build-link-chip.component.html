@@ -19,24 +19,24 @@
     data-testid="labqual-link-resolving"
   >
     <mat-spinner diameter="14" class="shrink-0" aria-hidden="true"></mat-spinner>
-    <span class="status-text min-w-0">Waiting for LUCI build...</span>
+    <span class="status-text min-w-0">Waiting for job link...</span>
   </span>
 
   <span
     *ngIf="state.status === 'fallback'"
     class="link-status inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg text-xs font-medium"
-    title="Unable to resolve build link right now. Open View jobs to check status."
+    title="Job link isn't ready yet. Open View Jobs to check status."
     [attr.aria-live]="announceUpdates ? 'polite' : null"
     data-testid="labqual-link-fallback"
   >
-    <span class="status-text min-w-0">Queued &mdash; check View jobs</span>
+    <span class="status-text min-w-0">Queued &mdash; check View Jobs</span>
   </span>
 
   <span
     *ngIf="state.status === 'unsafe'"
-    class="unsafe-link-text min-w-0 text-xs"
+    class="link-status inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg text-xs font-medium"
     [attr.data-testid]="unsafeLinkTestId"
   >
-    Blocked non-HTTPS link: {{ state.rawUrl }}
+    <span class="status-text min-w-0">Job link unavailable &mdash; check View Jobs</span>
   </span>
 </ng-container>

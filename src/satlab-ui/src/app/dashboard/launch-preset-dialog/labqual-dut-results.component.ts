@@ -12,15 +12,35 @@ import {
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
-import {DutLaunchState, IDutLaunchProgress} from '../../models/presets';
+import {IDutLaunchProgress} from '../../models/presets';
 import {BuildLinkChipComponent} from '../build-link-chip/build-link-chip.component';
-import {formatDutCount} from './labqual-helpers';
+import {DutRowTone, dutRowTone, formatDutCount} from './labqual-helpers';
 
-const STATE_LABELS: Readonly<Record<DutLaunchState, string>> = {
-  pending: 'Pending',
-  launching: 'Launching...',
-  launched: 'Launched',
-  failed: 'Failed',
+/** How a row of each tone is presented. */
+interface IRowView {
+  readonly badge: string;
+  readonly icon: string;
+  /** Label, icon and aria-label verb of the row's action button. */
+  readonly action: string;
+  readonly actionIcon: string;
+  readonly actionAriaVerb: string;
+}
+
+const RETRY = {action: 'Retry', actionIcon: 'refresh', actionAriaVerb: 'Retry'};
+
+const ROW_VIEWS: Readonly<Record<DutRowTone, IRowView>> = {
+  pending: {badge: 'Pending', icon: 'schedule', ...RETRY},
+  launching: {badge: 'Launching...', icon: 'schedule', ...RETRY},
+  launched: {badge: 'Launched', icon: 'check_circle_outline', ...RETRY},
+  failed: {badge: 'Failed', icon: 'error_outline', ...RETRY},
+  // Not a failure: the launch waits for the extra-run confirmation.
+  unconfirmed: {
+    badge: 'Needs confirmation',
+    icon: 'schedule',
+    action: 'Launch',
+    actionIcon: 'play_arrow',
+    actionAriaVerb: 'Launch on',
+  },
 };
 
 @Component({
@@ -58,22 +78,23 @@ export class LabqualDutResultsComponent {
     return true;
   }
 
-  protected get launchedCount(): number {
-    return this.rows.filter(row => row.state === 'launched').length;
+  protected get isLaunching(): boolean {
+    return this.rows.some(row => row.state === 'launching');
   }
 
   protected get failedCount(): number {
-    return this.rows.filter(row => row.state === 'failed').length;
+    return this.rows.filter(row => dutRowTone(row) === 'failed').length;
   }
 
-  protected get summaryText(): string {
-    return `Launched on ${this.launchedCount} of ${formatDutCount(
-      this.rows.length
-    )}`;
+  protected get progressText(): string {
+    const launched = this.rows.filter(row => row.state === 'launched').length;
+    return `Launched on ${launched} of ${formatDutCount(this.rows.length)}`;
   }
 
-  protected stateLabel(state: DutLaunchState): string {
-    return STATE_LABELS[state];
+  protected readonly tone = dutRowTone;
+
+  protected view(row: IDutLaunchProgress): IRowView {
+    return ROW_VIEWS[dutRowTone(row)];
   }
 
   protected trackRow(_index: number, row: IDutLaunchProgress): string {

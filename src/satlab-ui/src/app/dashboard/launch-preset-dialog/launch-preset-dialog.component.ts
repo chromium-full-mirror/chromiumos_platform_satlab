@@ -1,5 +1,4 @@
 import {CommonModule} from '@angular/common';
-import {Clipboard} from '@angular/cdk/clipboard';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -33,18 +32,17 @@ import {
   IDutLaunchProgress,
   ILaunchPresetParams,
   ILaunchPresetResult,
-  toSafeHttpsUrl,
 } from '../../models/presets';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
 import {resolvePresetBuildTargets} from '../build-autocomplete-field/build-autocomplete-helpers';
+import {BuildLinkChipComponent} from '../build-link-chip/build-link-chip.component';
 import * as dialogHelpers from '../dialog-helpers';
 import {ILaunchPresetDialogData} from '../dialog-helpers';
+import {TechnicalDetailsComponent} from '../technical-details/technical-details.component';
+import {buildPresetLaunchDetails} from '../technical-details/technical-details-helpers';
 import {LabqualDutResultsComponent} from './labqual-dut-results.component';
 import * as labqualHelpers from './labqual-helpers';
-
-/** How long the "Copied" confirmation stays visible. */
-export const COPY_FEEDBACK_MS = 2500;
 
 export {ILaunchPresetDialogData};
 
@@ -53,6 +51,7 @@ export {ILaunchPresetDialogData};
   standalone: true,
   imports: [
     BuildAutocompleteFieldComponent,
+    BuildLinkChipComponent,
     CommonModule,
     FormsModule,
     LabqualDutResultsComponent,
@@ -65,6 +64,7 @@ export {ILaunchPresetDialogData};
     MatProgressSpinnerModule,
     MatSelectModule,
     RouterModule,
+    TechnicalDetailsComponent,
   ],
   templateUrl: './launch-preset-dialog.component.html',
   styleUrls: ['./launch-preset-dialog.component.scss'],
@@ -80,13 +80,11 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly dashboardService = inject(PresetsDashboardService);
-  private readonly clipboard = inject(Clipboard);
   private readonly dialogRef = inject(
     MatDialogRef<LaunchPresetDialogComponent>,
     {optional: true}
   );
   private readonly data = inject<ILaunchPresetDialogData>(MAT_DIALOG_DATA);
-  private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
 
   protected readonly assignment = this.data.assignment;
@@ -101,9 +99,6 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   protected readonly deviceLabel = formatDeviceKey(
     this.assignment.board,
     this.assignment.model
-  );
-  protected readonly tabLabel = dialogHelpers.formatPresetTabLabel(
-    this.preset.tab
   );
   private readonly initialSelections = dialogHelpers.resolveInitialSelections(
     this.data,
@@ -124,10 +119,10 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   );
   protected readonly isSubmitting = signal(false);
   protected readonly errorMessage = signal('');
+  /** Raw message behind `errorMessage`, shown only in Technical details. */
+  private readonly errorDetail = signal('');
   protected readonly result = signal<ILaunchPresetResult | null>(null);
   protected readonly labqualRows = signal<readonly IDutLaunchProgress[]>([]);
-  protected readonly copiedCli = signal(false);
-  protected readonly copyFailed = signal(false);
 
   protected readonly isLabqual = this.preset.tab === 'LABQUAL';
   protected readonly isSingleDut = !this.isLabqual && this.preset.singleDut;
@@ -141,10 +136,11 @@ export class LaunchPresetDialogComponent implements OnDestroy {
     this.preset.testBuild === 'OPTIONAL';
   protected readonly testBuildRequired = this.preset.testBuild === 'REQUIRED';
   protected readonly buildTargets = resolvePresetBuildTargets(this.preset);
+  protected readonly osBuildHint = dialogHelpers.formatOsBuildHint(
+    this.assignment.osBuild,
+    this.isLabqual
+  );
   protected readonly dutOptionLabel = dialogHelpers.formatDutOptionLabel;
-  protected readonly safeLink = toSafeHttpsUrl;
-  protected readonly formatBuildLink = dialogHelpers.formatLuciBuildLabel;
-  protected readonly cliPreviewTokens = dialogHelpers.cliPreviewTokens;
   protected readonly formatDutsError = dialogHelpers.formatDutsErrorWarning;
 
   protected readonly poolOptions = computed(() =>
@@ -159,6 +155,21 @@ export class LaunchPresetDialogComponent implements OnDestroy {
     () =>
       this.showOsBuildInput &&
       dialogHelpers.isOsBuildOverride(this.osBuild(), this.assignment.osBuild)
+  );
+  /** Amber, non-blocking warning when the chosen DUTs or pool are not ready. */
+  protected readonly readinessWarning = computed(() =>
+    dialogHelpers.formatDutReadinessWarning(
+      this.availableDuts,
+      this.isLabqual ? this.selectedDuts() : [this.selectedDut()],
+      this.selectedPool()
+    )
+  );
+  protected readonly technicalRows = computed(() =>
+    buildPresetLaunchDetails(this.assignment, this.preset, {
+      result: this.result(),
+      labqualRows: this.labqualRows(),
+      errorDetail: this.errorDetail(),
+    })
   );
   protected readonly showResults = computed(
     () => this.result() !== null || this.labqualRows().length > 0
@@ -208,8 +219,6 @@ export class LaunchPresetDialogComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     this.destroyed = true;
-    clearTimeout(this.copyResetTimer ?? undefined);
-    this.copyResetTimer = null;
   }
 
   protected readonly poolOptionLabel = (pool: string): string =>
@@ -301,25 +310,10 @@ export class LaunchPresetDialogComponent implements OnDestroy {
     });
   }
 
-  protected copyCliPreview(): void {
-    const preview = this.result()?.cliPreview;
-    if (!preview) {
-      return;
-    }
-    const copied = this.clipboard.copy(preview);
-    this.copiedCli.set(copied);
-    this.copyFailed.set(!copied);
-    clearTimeout(this.copyResetTimer ?? undefined);
-    this.copyResetTimer = setTimeout(() => {
-      this.copiedCli.set(false);
-      this.copyFailed.set(false);
-      this.copyResetTimer = null;
-    }, COPY_FEEDBACK_MS);
-  }
-
   private runLaunchCall<T>(obs$: Observable<T>): Observable<T> {
     this.isSubmitting.set(true);
     this.errorMessage.set('');
+    this.errorDetail.set('');
     this.dialogTitleEl?.nativeElement.focus();
     if (this.dialogRef) {
       this.dialogRef.disableClose = true;
@@ -336,7 +330,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   }
 
   private handleSingleError(err: unknown): void {
-    const resolved = dialogHelpers.resolveSingleLaunchError(
+    const resolved = dialogHelpers.resolveLaunchError(
       err,
       this.requiresSupplementalConfirm()
     );
@@ -345,6 +339,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
       this.confirmSupplemental.set(false);
     }
     this.errorMessage.set(resolved.message);
+    this.errorDetail.set(resolved.detail);
     this.scheduleFocus();
   }
 

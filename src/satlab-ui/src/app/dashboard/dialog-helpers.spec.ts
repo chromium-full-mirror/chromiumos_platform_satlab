@@ -1,23 +1,21 @@
 import {IDut} from '../models/dut';
 import {IAssignmentView, IPresetView} from '../models/presets';
+import * as dialogHelpers from './dialog-helpers';
 import {
   buildPresetLaunchParams,
-  cliPreviewTokens,
   formatDutsErrorWarning,
-  formatDutOptionLabel,
   formatLuciBuildLabel,
-  formatPoolOptionLabel,
-  formatPresetTabLabel,
-  getDutPools,
-  isDutReady,
+  formatOsBuildHint,
   isOsBuildOverride,
   isSupplementalConfirmationError,
+  LAUNCH_FALLBACK_ERROR,
   resolveInitialSelections,
+  resolveLaunchError,
   resolveSingleDutPool,
-  resolveSingleLaunchError,
   resolveTargetDut,
-  sortDutsReadyFirst,
+  SUPPLEMENTAL_NOW_REQUIRED_MESSAGE,
 } from './dialog-helpers';
+import * as dutHelpers from './dut-helpers';
 
 function makeDut(
   hostname: string,
@@ -49,99 +47,17 @@ function makeDut(
 }
 
 describe('dialog-helpers', () => {
-  describe('isDutReady', () => {
-    it('matches ready status ignoring case and whitespace', () => {
-      expect(isDutReady(makeDut('d', 'READY'))).toBeTrue();
-      expect(isDutReady(makeDut('d', '  ready '))).toBeTrue();
-      expect(isDutReady(makeDut('d', 'Ready'))).toBeTrue();
-    });
-
-    it('returns false for other or missing statuses', () => {
-      expect(isDutReady(makeDut('d', 'NEEDS_REPAIR'))).toBeFalse();
-      expect(isDutReady(makeDut('d', ''))).toBeFalse();
-      expect(isDutReady(makeDut('d', null))).toBeFalse();
-    });
-  });
-
-  describe('sortDutsReadyFirst', () => {
-    it('puts ready DUTs first, then sorts by hostname', () => {
-      const input = [
-        makeDut('dut-c', 'NEEDS_REPAIR'),
-        makeDut('dut-z', 'READY'),
-        makeDut('dut-a', null),
-        makeDut('dut-b', 'ready'),
-      ];
-      const sorted = sortDutsReadyFirst(input);
-      expect(sorted.map(d => d.hostname)).toEqual([
-        'dut-b',
-        'dut-z',
-        'dut-a',
-        'dut-c',
-      ]);
-    });
-
-    it('does not mutate the input array', () => {
-      const input = [makeDut('dut-b', 'FAILED'), makeDut('dut-a', 'READY')];
-      const sorted = sortDutsReadyFirst(input);
-      expect(input.map(d => d.hostname)).toEqual(['dut-b', 'dut-a']);
-      expect(sorted).not.toBe(input);
-      expect(sortDutsReadyFirst([])).toEqual([]);
-    });
-  });
-
-  describe('formatDutOptionLabel', () => {
-    it('appends the trimmed status when present', () => {
-      expect(formatDutOptionLabel(makeDut('dut-1', ' ready '))).toBe(
-        'dut-1 (ready)'
-      );
-    });
-
-    it('omits the status suffix when empty, whitespace, or null', () => {
-      expect(formatDutOptionLabel(makeDut('dut-1', ''))).toBe('dut-1');
-      expect(formatDutOptionLabel(makeDut('dut-1', '   '))).toBe('dut-1');
-      expect(formatDutOptionLabel(makeDut('dut-1', null))).toBe('dut-1');
-    });
-  });
-
-  describe('getDutPools', () => {
-    it('returns an empty list for null/undefined DUTs or pools', () => {
-      expect(getDutPools(null)).toEqual([]);
-      expect(getDutPools(undefined)).toEqual([]);
-      expect(getDutPools(makeDut('d', 'READY', null))).toEqual([]);
-      expect(getDutPools(makeDut('d', 'READY', []))).toEqual([]);
-    });
-
-    it('trims, dedupes, drops empty strings, and sorts pools', () => {
-      expect(
-        getDutPools(
-          makeDut('d', 'READY', [' pool-b ', 'pool-a', '', '   ', 'pool-b'])
-        )
-      ).toEqual(['pool-a', 'pool-b']);
-    });
-  });
-
-  describe('formatPoolOptionLabel', () => {
-    it('returns the bare pool when no DUTs match', () => {
-      expect(formatPoolOptionLabel('pool-x', [])).toBe('pool-x');
-      expect(
-        formatPoolOptionLabel('pool-x', [
-          makeDut('d1', 'READY', ['pool-a']),
-          makeDut('d2', 'READY', null),
-        ])
-      ).toBe('pool-x');
-    });
-
-    it('counts ready and total DUTs in the pool, skipping others', () => {
-      expect(
-        formatPoolOptionLabel('pool-a', [
-          makeDut('d1', 'READY', [' pool-a ']),
-          makeDut('d2', 'NEEDS_REPAIR', ['pool-a', 'pool-b']),
-          makeDut('d3', 'READY', ['pool-b']),
-          makeDut('d4', 'READY', null),
-          makeDut('d5', 'ready', ['pool-a']),
-        ])
-      ).toBe('pool-a (2/3 ready)');
-    });
+  it('re-exports the DUT helpers so dialogs have one import', () => {
+    expect(dialogHelpers.isDutReady).toBe(dutHelpers.isDutReady);
+    expect(dialogHelpers.sortDutsReadyFirst).toBe(
+      dutHelpers.sortDutsReadyFirst
+    );
+    expect(dialogHelpers.formatDutOptionLabel).toBe(
+      dutHelpers.formatDutOptionLabel
+    );
+    expect(dialogHelpers.formatDutReadinessWarning).toBe(
+      dutHelpers.formatDutReadinessWarning
+    );
   });
 
   describe('isOsBuildOverride', () => {
@@ -199,17 +115,48 @@ describe('dialog-helpers', () => {
     });
   });
 
+  describe('formatOsBuildHint', () => {
+    it('names the assigned build when the checklist has one', () => {
+      expect(formatOsBuildHint(' 17155559 ')).toBe(
+        'Assigned build 17155559. Edit to use a different build.'
+      );
+      expect(formatOsBuildHint('17155559', true)).toBe(
+        'Assigned build 17155559. Edit to use a different build.'
+      );
+    });
+
+    it('says whether a build must be entered when none is assigned', () => {
+      expect(formatOsBuildHint('')).toBe(
+        'Required. Enter the Android Desktop OS build ID.'
+      );
+      expect(formatOsBuildHint('   ', false)).toBe(
+        'Required. Enter the Android Desktop OS build ID.'
+      );
+      expect(formatOsBuildHint(null as unknown as string, true)).toBe(
+        'Optional. Leave blank to use the Satlab stable OS version.'
+      );
+    });
+
+    it('never mentions the cycle', () => {
+      for (const hint of [
+        formatOsBuildHint('1'),
+        formatOsBuildHint(''),
+        formatOsBuildHint('', true),
+      ]) {
+        expect(hint.toLowerCase()).not.toContain('cycle');
+      }
+    });
+  });
+
   describe('formatLuciBuildLabel', () => {
     it('labels canonical /b/<digits> paths on known LUCI hosts', () => {
       expect(
         formatLuciBuildLabel('https://ci.chromium.org/ui/b/8723419901')
-      ).toBe('LUCI build b8723419901');
+      ).toBe('Job b8723419901');
       expect(
         formatLuciBuildLabel('https://ci.chromium.org/b/123/steps')
-      ).toBe('LUCI build b123');
-      expect(formatLuciBuildLabel('https://foo.luci.app/B/77')).toBe(
-        'LUCI build b77'
-      );
+      ).toBe('Job b123');
+      expect(formatLuciBuildLabel('https://foo.luci.app/B/77')).toBe('Job b77');
     });
 
     it('does not label a non-numeric /b/ segment or a trailing /b', () => {
@@ -226,31 +173,29 @@ describe('dialog-helpers', () => {
         formatLuciBuildLabel(
           'https://ci.chromium.org/p/chromeos/builders/runner/b8723'
         )
-      ).toBe('LUCI build b8723');
+      ).toBe('Job b8723');
       expect(
         formatLuciBuildLabel('https://cr-buildbucket.appspot.com/x/B99')
-      ).toBe('LUCI build b99');
+      ).toBe('Job b99');
     });
 
     it('labels a numeric last segment on known LUCI hosts', () => {
       expect(
         formatLuciBuildLabel('https://ci.chromium.org/ui/p/x/builders/y/123')
-      ).toBe('LUCI build b123');
+      ).toBe('Job b123');
       expect(formatLuciBuildLabel('https://foo.luci.app/build/456')).toBe(
-        'LUCI build b456'
+        'Job b456'
       );
-      expect(formatLuciBuildLabel('https://luci.app/789')).toBe(
-        'LUCI build b789'
-      );
+      expect(formatLuciBuildLabel('https://luci.app/789')).toBe('Job b789');
       expect(
         formatLuciBuildLabel('https://cr-buildbucket.appspot.com/build/321')
-      ).toBe('LUCI build b321');
+      ).toBe('Job b321');
       expect(
         formatLuciBuildLabel('https://chromeos-swarming.appspot.com/task/654')
-      ).toBe('LUCI build b654');
+      ).toBe('Job b654');
       expect(
         formatLuciBuildLabel('https://chromium-swarm.appspot.com/task/987')
-      ).toBe('LUCI build b987');
+      ).toBe('Job b987');
     });
 
     it('does not mask untrusted hosts or arbitrary appspot.com subdomains as LUCI builds', () => {
@@ -265,7 +210,7 @@ describe('dialog-helpers', () => {
       ).toBe('untrusted.appspot.com/build/321');
       const label = formatLuciBuildLabel('https://example.com/builds/123');
       expect(label).toBe('example.com/builds/123');
-      expect(label).not.toContain('LUCI build');
+      expect(label).not.toContain('Job b');
       expect(formatLuciBuildLabel('https://example.com:8443/builds/9')).toBe(
         'example.com:8443/builds/9'
       );
@@ -297,15 +242,6 @@ describe('dialog-helpers', () => {
   });
 
   describe('launch dialog helpers', () => {
-    it('formats tab labels and CLI tokens', () => {
-      expect(formatPresetTabLabel('LABQUAL')).toBe('LabQual');
-      expect(formatPresetTabLabel('BOGUS' as IPresetView['tab'])).toBe(
-        'Unsupported'
-      );
-      expect(cliPreviewTokens('  a  b\tc  ')).toEqual(['a', 'b', 'c']);
-      expect(cliPreviewTokens('   ')).toEqual([]);
-    });
-
     it('formats DUT error warnings per preset type and cached state', () => {
       expect(formatDutsErrorWarning(null, false, true, false)).toBe('');
       expect(formatDutsErrorWarning('Err.', true, true, false)).toBe(
@@ -322,27 +258,74 @@ describe('dialog-helpers', () => {
       );
     });
 
-    it('classifies single launch errors and initial selections', () => {
+    it('prompts for an extra run when the server newly requires confirmation', () => {
+      expect(SUPPLEMENTAL_NOW_REQUIRED_MESSAGE).toBe(
+        'This checklist was completed while this dialog was open. Confirm ' +
+          'an extra run below to launch anyway.'
+      );
       expect(
-        resolveSingleLaunchError(
-          {message: 'supplemental confirmation required'},
+        resolveLaunchError(
+          {code: 9, message: 'supplemental confirmation required'},
           false
-        ).promptSupplemental
-      ).toBeTrue();
-      expect(
-        resolveSingleLaunchError(
-          {message: 'supplemental confirmation required'},
-          true
         )
       ).toEqual({
-        promptSupplemental: false,
-        message: 'supplemental confirmation required',
+        promptSupplemental: true,
+        message: SUPPLEMENTAL_NOW_REQUIRED_MESSAGE,
+        detail: '',
       });
-      expect(resolveSingleLaunchError(new Error('bad pool'), false)).toEqual({
-        promptSupplemental: false,
-        message: 'bad pool',
+      expect(
+        resolveLaunchError(
+          {message: 'supplemental confirmation required'},
+          false,
+          {supplementalRequired: 'Confirm runs.', fallback: 'Failed.'}
+        )
+      ).toEqual({
+        promptSupplemental: true,
+        message: 'Confirm runs.',
+        detail: '',
       });
+    });
 
+    it('treats a supplemental error after confirmation as an opaque failure', () => {
+      const resolved = resolveLaunchError(
+        {message: 'supplemental confirmation required'},
+        true
+      );
+      expect(resolved).toEqual({
+        promptSupplemental: false,
+        message: "Couldn't launch this preset. See Technical details.",
+        detail: 'supplemental confirmation required',
+      });
+      expect(resolved.message.toLowerCase()).not.toContain('supplemental');
+    });
+
+    it('splits ordinary failures into a friendly message and the raw detail', () => {
+      expect(LAUNCH_FALLBACK_ERROR).toBe("Couldn't launch this preset.");
+      expect(resolveLaunchError(new Error('bad pool'), false)).toEqual({
+        promptSupplemental: false,
+        message: 'Bad pool.',
+        detail: 'bad pool',
+      });
+      const raw = 'rpc error: code = Internal desc = stage: gs://bucket/fw';
+      expect(resolveLaunchError({code: 13, message: raw}, false)).toEqual({
+        promptSupplemental: false,
+        message: "Couldn't launch this preset. See Technical details.",
+        detail: raw,
+      });
+      expect(
+        resolveLaunchError({code: 13, message: raw}, false, {
+          supplementalRequired: 'Confirm runs.',
+          fallback: "Couldn't launch these presets.",
+        }).message
+      ).toBe("Couldn't launch these presets. See Technical details.");
+      expect(resolveLaunchError(null, false)).toEqual({
+        promptSupplemental: false,
+        message: "Couldn't launch this preset.",
+        detail: '',
+      });
+    });
+
+    it('derives initial selections for single-DUT, LabQual and pool presets', () => {
       expect(
         resolveInitialSelections(
           {
@@ -388,6 +371,120 @@ describe('dialog-helpers', () => {
       expect(resolveTargetDut(true, false, 'lq-1', 'sd-1')).toBe('lq-1');
       expect(resolveTargetDut(false, true, 'lq-1', 'sd-1')).toBe('sd-1');
       expect(resolveTargetDut(false, false, 'lq-1', 'sd-1')).toBe('');
+    });
+
+    it('never pre-selects a lone DUT that is not ready', () => {
+      const singleDutData = {
+        preset: {
+          tab: 'TEST',
+          singleDut: true,
+          requiresOsBuild: false,
+        } as unknown as IPresetView,
+        assignment: {osBuild: ''} as IAssignmentView,
+        availablePools: ['pool-a'],
+      };
+      const labqualData = {
+        ...singleDutData,
+        preset: {
+          tab: 'LABQUAL',
+          singleDut: false,
+          requiresOsBuild: false,
+        } as unknown as IPresetView,
+      };
+      for (const status of ['repair_failed', 'needs_repair', '', null]) {
+        const duts = [makeDut('dut-1', status, ['pool-sole'])];
+        expect(resolveInitialSelections(singleDutData, duts))
+          .withContext(`single ${status}`)
+          .toEqual({osBuild: '', pool: '', dut: '', duts: []});
+        expect(resolveInitialSelections(labqualData, duts))
+          .withContext(`labqual ${status}`)
+          .toEqual({osBuild: '', pool: '', dut: '', duts: []});
+      }
+    });
+
+    it('pre-selects a lone DUT that is only busy: the run will queue', () => {
+      const singleDutData = {
+        preset: {
+          tab: 'TEST',
+          singleDut: true,
+          requiresOsBuild: false,
+        } as unknown as IPresetView,
+        assignment: {osBuild: ''} as IAssignmentView,
+        availablePools: ['pool-a'],
+      };
+      const labqualData = {
+        ...singleDutData,
+        preset: {
+          tab: 'LABQUAL',
+          singleDut: false,
+          requiresOsBuild: false,
+        } as unknown as IPresetView,
+      };
+      for (const status of ['running', 'bb-8712-chromeos/labqual/labqual']) {
+        const duts = [makeDut('dut-1', status, ['pool-sole'])];
+        expect(resolveInitialSelections(singleDutData, duts))
+          .withContext(`single ${status}`)
+          .toEqual({osBuild: '', pool: 'pool-sole', dut: 'dut-1', duts: []});
+        expect(resolveInitialSelections(labqualData, duts))
+          .withContext(`labqual ${status}`)
+          .toEqual({osBuild: '', pool: '', dut: '', duts: ['dut-1']});
+      }
+    });
+
+    it('never pre-selects a DUT when there are several, ready or not', () => {
+      const duts = [makeDut('dut-1', 'READY'), makeDut('dut-2', 'READY')];
+      expect(
+        resolveInitialSelections(
+          {
+            preset: {
+              tab: 'LABQUAL',
+              singleDut: false,
+              requiresOsBuild: false,
+            } as unknown as IPresetView,
+            assignment: {osBuild: ''} as IAssignmentView,
+            availablePools: [],
+          },
+          duts
+        )
+      ).toEqual({osBuild: '', pool: '', dut: '', duts: []});
+    });
+
+    it('pre-selects a lone busy DUT whose task name is letters/underscores when isBusy is true', () => {
+      const busyDut = {
+        ...makeDut('dut-busy', 'audit_servo', ['pool-only']),
+        isBusy: true,
+      };
+      expect(
+        resolveInitialSelections(
+          {
+            preset: {
+              tab: 'TEST',
+              singleDut: true,
+              requiresOsBuild: false,
+            } as unknown as IPresetView,
+            assignment: {osBuild: ''} as IAssignmentView,
+            availablePools: ['pool-only'],
+          },
+          [busyDut]
+        )
+      ).toEqual({osBuild: '', pool: 'pool-only', dut: 'dut-busy', duts: []});
+    });
+
+    it('still pre-selects a lone pool whose DUT is not ready', () => {
+      expect(
+        resolveInitialSelections(
+          {
+            preset: {
+              tab: 'SUITE',
+              singleDut: false,
+              requiresOsBuild: false,
+            } as unknown as IPresetView,
+            assignment: {osBuild: ''} as IAssignmentView,
+            availablePools: ['pool-only'],
+          },
+          [makeDut('dut-1', 'repair_failed', ['pool-only'])]
+        )
+      ).toEqual({osBuild: '', pool: 'pool-only', dut: '', duts: []});
     });
 
     it('resolves pool selection and launch params', () => {

@@ -105,7 +105,9 @@ export function toLaunchPresetResult(
 ): ILaunchPresetResult {
   return {
     presetId: proto.getPresetId(),
-    buildLinks: proto.getBuildLinksList(),
+    // An empty link has nothing to open or to report: drop it here so no
+    // result view renders a chip or a Technical details row for it.
+    buildLinks: proto.getBuildLinksList().filter(link => link.trim() !== ''),
     cliPreview: proto.getCliPreview(),
   };
 }

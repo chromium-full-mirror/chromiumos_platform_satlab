@@ -2,14 +2,13 @@ import {Injectable} from '@angular/core';
 import {defer, from, Observable, Subscriber, Subscription} from 'rxjs';
 import {IDut} from '../models/dut';
 import {
-  extractPresetErrorMessage,
   IDevicePresetsResponse,
   IDutLaunchProgress,
   ILaunchAssignmentPresetsParams,
   ILaunchAssignmentPresetsResult,
   ILaunchPresetParams,
   ILaunchPresetResult,
-  isSupplementalConfirmationError,
+  toFailedDutProgress,
 } from '../models/presets';
 import {SatlabRpcService} from './satlab-rpc.service';
 
@@ -59,6 +58,7 @@ export class PresetsDashboardService {
     params: Omit<ILaunchPresetParams, 'dutHostname'>,
     rows: IDutLaunchProgress[]
   ): () => void {
+    const confirmed = Boolean(params.confirmSupplemental);
     let activeSub: Subscription | null = null;
     let cancelled = false;
     const runStep = (index: number): void => {
@@ -84,7 +84,7 @@ export class PresetsDashboardService {
         error: err => {
           stepDone = true;
           activeSub = null;
-          const failed = toFailedProgress(dutHostname, err);
+          const failed = toFailedDutProgress(dutHostname, err, confirmed);
           rows[index] = failed;
           observer.next([...rows]);
           if (failed.supplementalRequired) {
@@ -161,17 +161,4 @@ export class PresetsDashboardService {
     }
     return Array.from(poolSet).sort((a, b) => a.localeCompare(b));
   }
-}
-
-function toFailedProgress(
-  dutHostname: string,
-  err: unknown
-): IDutLaunchProgress {
-  const supplementalRequired = isSupplementalConfirmationError(err);
-  return {
-    dutHostname,
-    state: 'failed',
-    error: extractPresetErrorMessage(err, 'Failed to launch preset.'),
-    ...(supplementalRequired ? {supplementalRequired: true} : {}),
-  };
 }

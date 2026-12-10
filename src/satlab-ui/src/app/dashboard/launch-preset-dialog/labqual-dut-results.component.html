@@ -1,19 +1,13 @@
 <div aria-live="polite" data-testid="labqual-dut-results">
+  <!-- The dialog title already says how many DUTs launched once the batch
+       settles, so the progress count is shown only while it is running. -->
   <div
-    class="summary-bar mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-[13px]"
+    *ngIf="isLaunching || failedCount > 0"
+    class="summary-line mb-2 flex flex-wrap items-center gap-3 text-xs tabular-nums"
     data-testid="labqual-summary"
   >
-    <span class="inline-flex items-center gap-2 font-medium">
-      <span
-        class="summary-dot shrink-0"
-        [class.dot-ok]="failedCount === 0 && launchedCount === rows.length && rows.length > 0"
-        [class.dot-err]="failedCount > 0"
-        [class.dot-active]="failedCount === 0 && launchedCount < rows.length"
-        aria-hidden="true"
-      ></span>
-      <span>{{ summaryText }}</span>
-    </span>
-    <span *ngIf="failedCount > 0" class="failed-summary text-xs font-medium tabular-nums">
+    <span *ngIf="isLaunching" data-testid="labqual-progress">{{ progressText }}</span>
+    <span *ngIf="failedCount > 0" class="failed-summary ml-auto font-medium" data-testid="labqual-failed-count">
       {{ failedCount }} failed
     </span>
   </div>
@@ -22,7 +16,7 @@
     <div
       *ngFor="let row of rows; trackBy: trackRow"
       class="dut-row flex flex-col gap-2 border-b border-solid border-[#eceff3] px-3.5 py-2.5 last:border-b-0"
-      [class.dut-row-failed]="row.state === 'failed'"
+      [class.dut-row-failed]="tone(row) === 'failed'"
       data-testid="labqual-dut-row"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -36,16 +30,10 @@
           <mat-icon
             *ngIf="row.state !== 'launching'"
             class="state-icon shrink-0"
-            [ngClass]="'state-icon-' + row.state"
+            [ngClass]="'state-icon-' + tone(row)"
             aria-hidden="true"
           >
-            {{
-              row.state === 'launched'
-                ? 'check_circle_outline'
-                : row.state === 'failed'
-                ? 'error_outline'
-                : 'schedule'
-            }}
+            {{ view(row).icon }}
           </mat-icon>
           <span
             class="dut-hostname truncate text-[13px] font-medium"
@@ -56,10 +44,10 @@
           </span>
           <span
             class="state-badge shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium"
-            [ngClass]="'state-badge-' + row.state"
+            [ngClass]="'state-badge-' + tone(row)"
             data-testid="labqual-row-state"
           >
-            {{ stateLabel(row.state) }}
+            {{ view(row).badge }}
           </span>
         </div>
 
@@ -71,12 +59,12 @@
           class="retry-btn shrink-0"
           [disabled]="retryDisabled"
           [attr.data-dut-hostname]="row.dutHostname"
-          [attr.aria-label]="'Retry ' + row.dutHostname"
+          [attr.aria-label]="view(row).actionAriaVerb + ' ' + row.dutHostname"
           (click)="retryDut.emit(row.dutHostname)"
           data-testid="labqual-retry-btn"
         >
-          <mat-icon class="link-icon">refresh</mat-icon>
-          <span>Retry</span>
+          <mat-icon class="link-icon">{{ view(row).actionIcon }}</mat-icon>
+          <span>{{ view(row).action }}</span>
         </button>
       </div>
 
@@ -93,7 +81,8 @@
 
       <div
         *ngIf="row.state === 'failed' && row.error"
-        class="row-error pl-[26px] text-xs leading-snug"
+        class="pl-[26px] text-xs leading-snug"
+        [ngClass]="tone(row) === 'failed' ? 'row-error' : 'row-note'"
         data-testid="labqual-row-error"
       >
         {{ row.error }}

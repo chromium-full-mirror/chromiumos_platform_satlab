@@ -264,10 +264,10 @@ export function computeBranchToggleLabel(state: ISuggestionLoadState): string {
 export function computeNoBranchCaption(state: ISuggestionLoadState): string {
   if (state.branchResolveFailed) {
     return state.canSwitchBranch
-      ? "Couldn't resolve cycle branch. Browse by branch or type a build ID."
-      : "Couldn't resolve cycle branch. Type a build ID above.";
+      ? "Couldn't load build suggestions. Browse by branch or enter a build ID."
+      : "Couldn't load build suggestions. Enter a build ID above.";
   }
   return state.canSwitchBranch
-    ? 'Browse builds by branch or type a build ID.'
-    : 'Type a build ID above.';
+    ? 'Browse builds by branch or enter a build ID.'
+    : 'Enter a build ID above.';
 }

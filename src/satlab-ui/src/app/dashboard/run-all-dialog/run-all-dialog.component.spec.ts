@@ -365,7 +365,7 @@ describe('RunAllDialogComponent', () => {
       'https://ci.chromium.org/ui/p/chromeos/builders/test_runner/test_runner/b8723419901';
     expect(link?.getAttribute('href')).toBe(canonical);
     expect(link?.getAttribute('title')).toBe(canonical);
-    expect(link?.textContent).toContain('LUCI build b8723419901');
+    expect(link?.textContent).toContain('Job b8723419901');
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
     expect(link?.getAttribute('target')).toBe('_blank');
 
@@ -659,7 +659,7 @@ describe('RunAllDialogComponent', () => {
       typeInto('run-all-os-build-input', ' 15200999 ');
       expect(api.isOsBuildOverridden()).toBeTrue();
       expect(query('run-all-os-build-override-cue')?.textContent).toContain(
-        'Overrides cycle build 15200215'
+        'Overrides assigned build 15200215'
       );
 
       const resetBtn = query<HTMLButtonElement>('run-all-os-build-reset-btn')!;
@@ -1220,7 +1220,7 @@ describe('RunAllDialogComponent', () => {
       ]);
       expect(api.safeLink('http://x.test')).toBeNull();
       expect(api.formatBuildLink('https://ci.chromium.org/b/123')).toBe(
-        'LUCI build b123'
+        'Job b123'
       );
     });
 

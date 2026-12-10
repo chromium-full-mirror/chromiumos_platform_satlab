@@ -1,12 +1,12 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {Observable, of, Subject} from 'rxjs';
-import {IDutLaunchProgress, toSafeHttpsUrl} from '../../models/presets';
+import {IDutLaunchProgress} from '../../models/presets';
 import {
   IBuildLinkResolution,
   SchedukeBuildLinkService,
 } from '../../services/scheduke-build-link.service';
-import {isSchedukeTaskURL} from '../../utils/scheduke_task_link';
+import {createHermeticBuildLinkResolver} from '../testing/hermetic-build-link-resolver';
 import {LabqualDutResultsComponent} from './labqual-dut-results.component';
 
 const SCHEDUKE_DUT1 =
@@ -16,21 +16,12 @@ const SCHEDUKE_DUT2 =
 const LUCI_DUT1 =
   'https://ci.chromium.org/p/chromeos/builders/labqual/b8723419901';
 
-function createHermeticResolver(): Pick<SchedukeBuildLinkService, 'resolve$'> {
-  return {
-    resolve$(url: string): Observable<IBuildLinkResolution> {
-      const rawUrl = url ?? '';
-      const safeUrl = toSafeHttpsUrl(rawUrl);
-      if (!safeUrl) {
-        return of({status: 'unsafe', rawUrl});
-      }
-      if (isSchedukeTaskURL(safeUrl)) {
-        return of({status: 'resolving'});
-      }
-      return of({status: 'ready', href: safeUrl});
-    },
-  };
-}
+const UNCONFIRMED_ROW: IDutLaunchProgress = {
+  dutHostname: 'dut-2',
+  state: 'failed',
+  error: 'Extra run needs confirmation.',
+  supplementalRequired: true,
+};
 
 describe('LabqualDutResultsComponent', () => {
   function create(
@@ -39,7 +30,7 @@ describe('LabqualDutResultsComponent', () => {
     resolver: Pick<
       SchedukeBuildLinkService,
       'resolve$'
-    > = createHermeticResolver(),
+    > = createHermeticBuildLinkResolver(),
     beforeDetect?: (comp: LabqualDutResultsComponent) => void
   ): ComponentFixture<LabqualDutResultsComponent> {
     TestBed.configureTestingModule({
@@ -54,17 +45,76 @@ describe('LabqualDutResultsComponent', () => {
     return fixture;
   }
 
-  it('sets aria-live="polite" and renders singular/plural summary text', () => {
-    const single = create([{dutHostname: 'dut-1', state: 'launched'}]);
-    const container = (single.nativeElement as HTMLElement).querySelector(
-      '[data-testid="labqual-dut-results"]'
+  function byTestId(
+    fixture: ComponentFixture<LabqualDutResultsComponent>,
+    testId: string
+  ): HTMLElement | null {
+    return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+      `[data-testid="${testId}"]`
     );
+  }
+
+  /** Visible text of an element without icon ligatures, whitespace-normalized. */
+  function trimmedText(el: Element | null | undefined): string | undefined {
+    if (!el) {
+      return undefined;
+    }
+    const clone = el.cloneNode(true) as Element;
+    clone.querySelectorAll('mat-icon').forEach(icon => icon.remove());
+    return (clone.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  function rowEls(
+    fixture: ComponentFixture<LabqualDutResultsComponent>
+  ): HTMLElement[] {
+    return Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+        '[data-testid="labqual-dut-row"]'
+      )
+    );
+  }
+
+  function inRow<T extends HTMLElement = HTMLElement>(
+    row: HTMLElement,
+    testId: string
+  ): T | null {
+    return row.querySelector<T>(`[data-testid="${testId}"]`);
+  }
+
+  /** Ligature of the row's state icon; undefined while the spinner shows. */
+  function stateIcon(row: HTMLElement): string | undefined {
+    return row.querySelector('mat-icon.state-icon')?.textContent?.trim();
+  }
+
+  it('keeps the polite live region and shows no summary once settled without failures', () => {
+    const single = create([{dutHostname: 'dut-1', state: 'launched'}]);
+    const container = byTestId(single, 'labqual-dut-results');
     expect(container?.getAttribute('aria-live')).toBe('polite');
+    expect(byTestId(single, 'labqual-summary')).toBeNull();
+    expect(byTestId(single, 'labqual-progress')).toBeNull();
+    expect(byTestId(single, 'labqual-failed-count')).toBeNull();
+    expect(byTestId(single, 'labqual-dut-row')).not.toBeNull();
+
+    TestBed.resetTestingModule();
+    const pendingOnly = create([
+      {dutHostname: 'dut-1', state: 'launched'},
+      {dutHostname: 'dut-2', state: 'pending'},
+    ]);
     expect(
-      (single.nativeElement as HTMLElement).querySelector(
-        '[data-testid="labqual-summary"]'
-      )?.textContent
-    ).toContain('Launched on 1 of 1 DUT');
+      byTestId(pendingOnly, 'labqual-dut-results')?.getAttribute('aria-live')
+    ).toBe('polite');
+    expect(byTestId(pendingOnly, 'labqual-summary')).toBeNull();
+  });
+
+  it('shows the progress count only while a row is launching, with singular and plural DUTs', () => {
+    const single = create([{dutHostname: 'dut-1', state: 'launching'}]);
+    expect(trimmedText(byTestId(single, 'labqual-progress'))).toBe(
+      'Launched on 0 of 1 DUT'
+    );
+    expect(trimmedText(byTestId(single, 'labqual-summary'))).toBe(
+      'Launched on 0 of 1 DUT'
+    );
+    expect(byTestId(single, 'labqual-failed-count')).toBeNull();
 
     TestBed.resetTestingModule();
     const multi = create([
@@ -72,11 +122,113 @@ describe('LabqualDutResultsComponent', () => {
       {dutHostname: 'dut-2', state: 'launching'},
       {dutHostname: 'dut-3', state: 'pending'},
     ]);
+    expect(trimmedText(byTestId(multi, 'labqual-progress'))).toBe(
+      'Launched on 1 of 3 DUTs'
+    );
+    expect(byTestId(multi, 'labqual-failed-count')).toBeNull();
     expect(
-      (multi.nativeElement as HTMLElement).querySelector(
-        '[data-testid="labqual-summary"]'
-      )?.textContent
-    ).toContain('Launched on 1 of 3 DUTs');
+      byTestId(multi, 'labqual-dut-results')?.contains(
+        byTestId(multi, 'labqual-summary')
+      )
+    ).toBeTrue();
+
+    // Once the row settles, the title carries the count and the line goes.
+    multi.componentRef.setInput('rows', [
+      {dutHostname: 'dut-1', state: 'launched'},
+      {dutHostname: 'dut-2', state: 'launched'},
+      {dutHostname: 'dut-3', state: 'pending'},
+    ]);
+    multi.detectChanges();
+    expect(byTestId(multi, 'labqual-progress')).toBeNull();
+    expect(byTestId(multi, 'labqual-summary')).toBeNull();
+  });
+
+  it('shows the compact failed count when failures exist, alone once settled', () => {
+    const settled = create([
+      {dutHostname: 'dut-1', state: 'launched'},
+      {dutHostname: 'dut-2', state: 'failed', error: 'boom'},
+    ]);
+    expect(trimmedText(byTestId(settled, 'labqual-failed-count'))).toBe(
+      '1 failed'
+    );
+    expect(byTestId(settled, 'labqual-progress')).toBeNull();
+    expect(trimmedText(byTestId(settled, 'labqual-summary'))).toBe('1 failed');
+    expect(
+      byTestId(settled, 'labqual-dut-results')?.getAttribute('aria-live')
+    ).toBe('polite');
+
+    TestBed.resetTestingModule();
+    const running = create([
+      {dutHostname: 'dut-1', state: 'failed', error: 'boom'},
+      {dutHostname: 'dut-2', state: 'failed', error: 'bang'},
+      {dutHostname: 'dut-3', state: 'launched'},
+      {dutHostname: 'dut-4', state: 'launching'},
+    ]);
+    expect(trimmedText(byTestId(running, 'labqual-progress'))).toBe(
+      'Launched on 1 of 4 DUTs'
+    );
+    expect(trimmedText(byTestId(running, 'labqual-failed-count'))).toBe(
+      '2 failed'
+    );
+    const summary = byTestId(running, 'labqual-summary');
+    expect(summary?.contains(byTestId(running, 'labqual-progress'))).toBeTrue();
+    expect(
+      summary?.contains(byTestId(running, 'labqual-failed-count'))
+    ).toBeTrue();
+    expect(summary?.children.length).toBe(2);
+  });
+
+  it('shows the friendly row error and never the raw errorDetail', () => {
+    const raw =
+      'rpc error: code = Internal desc = stage firmware: gs://bucket/path';
+    const fixture = create([
+      {
+        dutHostname: 'dut-1',
+        state: 'failed',
+        error: "Couldn't launch on this DUT. See Technical details.",
+        errorDetail: raw,
+      },
+      {dutHostname: 'dut-2', state: 'failed'},
+    ]);
+    const rows = (fixture.nativeElement as HTMLElement).querySelectorAll(
+      '[data-testid="labqual-dut-row"]'
+    );
+    expect(
+      trimmedText(rows[0].querySelector('[data-testid="labqual-row-error"]'))
+    ).toBe("Couldn't launch on this DUT. See Technical details.");
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain(
+      'gs://'
+    );
+    expect((fixture.nativeElement as HTMLElement).innerHTML).not.toContain(
+      'rpc error'
+    );
+    // A failed row without any error text renders no empty error line.
+    expect(
+      rows[1].querySelector('[data-testid="labqual-row-error"]')
+    ).toBeNull();
+    expect(
+      rows[1].querySelector('[data-testid="labqual-retry-btn"]')
+    ).not.toBeNull();
+  });
+
+  it('reports no Retry button to focus before the view is rendered', () => {
+    TestBed.configureTestingModule({
+      imports: [LabqualDutResultsComponent, NoopAnimationsModule],
+      providers: [
+        {
+          provide: SchedukeBuildLinkService,
+          useValue: createHermeticBuildLinkResolver(),
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(LabqualDutResultsComponent);
+    fixture.componentInstance.rows = [
+      {dutHostname: 'dut-1', state: 'failed', error: 'boom'},
+    ];
+    expect(fixture.componentInstance.focusRetry('dut-1')).toBeFalse();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.focusRetry('dut-1')).toBeTrue();
+    expect(document.activeElement).toBe(byTestId(fixture, 'labqual-retry-btn'));
   });
 
   it('renders pending, launching, launched (with build links), and failed (with error & retry) rows', () => {
@@ -106,20 +258,49 @@ describe('LabqualDutResultsComponent', () => {
     const rows = el.querySelectorAll('[data-testid="labqual-dut-row"]');
     expect(rows.length).toBe(4);
     expect(
-      rows[0].querySelector('[data-testid="labqual-row-state"]')?.textContent
-    ).toContain('Pending');
+      rows[0]
+        .querySelector('[data-testid="labqual-row-state"]')
+        ?.textContent?.trim()
+    ).toBe('Pending');
     expect(
       rows[1].querySelector('[data-testid="labqual-row-spinner"]')
     ).not.toBeNull();
     expect(
-      rows[1].querySelector('[data-testid="labqual-row-state"]')?.textContent
-    ).toContain('Launching...');
+      rows[1]
+        .querySelector('[data-testid="labqual-row-state"]')
+        ?.textContent?.trim()
+    ).toBe('Launching...');
     expect(
-      rows[2].querySelector('[data-testid="labqual-build-link"]')?.textContent
-    ).toContain('LUCI build b8723419901');
+      Array.from(rows).map(
+        row =>
+          row
+            .querySelector('[data-testid="labqual-row-state"]')
+            ?.textContent?.trim()
+      )
+    ).toEqual(['Pending', 'Launching...', 'Launched', 'Failed']);
+    expect(Array.from(rows).map(row => stateIcon(row as HTMLElement))).toEqual([
+      'schedule',
+      undefined,
+      'check_circle_outline',
+      'error_outline',
+    ]);
     expect(
-      rows[2].querySelector('[data-testid="labqual-unsafe-link"]')?.textContent
-    ).toContain('Blocked non-HTTPS link');
+      Array.from(rows).map(row => row.classList.contains('dut-row-failed'))
+    ).toEqual([false, false, false, true]);
+    expect(
+      Array.from(rows).map(
+        row => row.querySelectorAll('[data-testid="labqual-retry-btn"]').length
+      )
+    ).toEqual([0, 0, 0, 1]);
+    expect(
+      trimmedText(rows[2].querySelector('[data-testid="labqual-build-link"]'))
+    ).toBe('Job b8723419901');
+    expect(
+      trimmedText(rows[2].querySelector('[data-testid="labqual-unsafe-link"]'))
+    ).toBe('Job link unavailable \u2014 check View Jobs');
+    // The blocked raw URL is never rendered in the results list.
+    expect(el.innerHTML).not.toContain('javascript:');
+    expect(el.textContent).not.toContain('shivas labqual dut-3');
     expect(
       rows[3].querySelector('[data-testid="labqual-row-error"]')?.textContent
     ).toContain('DUT is not ready');
@@ -136,6 +317,22 @@ describe('LabqualDutResultsComponent', () => {
     )!;
     expect(retryBtn.disabled).toBeFalse();
     expect(retryBtn.getAttribute('aria-label')).toBe('Retry dut-4');
+    expect(trimmedText(retryBtn)).toBe('Retry');
+    expect(retryBtn.querySelector('mat-icon')?.textContent?.trim()).toBe(
+      'refresh'
+    );
+    const failedError = rows[3].querySelector(
+      '[data-testid="labqual-row-error"]'
+    );
+    expect(trimmedText(failedError)).toBe('DUT is not ready');
+    expect(failedError?.classList).toContain('row-error');
+    expect(failedError?.classList).not.toContain('row-note');
+    expect(
+      rows[3].querySelector('[data-testid="labqual-row-state"]')?.classList
+    ).toContain('state-badge-failed');
+    expect(rows[3].querySelector('mat-icon.state-icon')?.classList).toContain(
+      'state-icon-failed'
+    );
     expect(
       rows[2]
         .querySelector('[data-testid="labqual-row-hostname"]')
@@ -160,6 +357,176 @@ describe('LabqualDutResultsComponent', () => {
     ).querySelector<HTMLButtonElement>('[data-testid="labqual-retry-btn"]')!;
     expect(retryBtn.disabled).toBeTrue();
     expect(fixture.componentInstance.focusRetry('dut-1')).toBeFalse();
+  });
+
+  describe('row waiting for the extra-run confirmation', () => {
+    it('reads as a neutral prompt, not as a failure', () => {
+      const fixture = create([
+        {dutHostname: 'dut-1', state: 'launched'},
+        UNCONFIRMED_ROW,
+      ]);
+      const row = rowEls(fixture)[1];
+      const badge = inRow(row, 'labqual-row-state');
+      expect(trimmedText(badge)).toBe('Needs confirmation');
+      expect(badge?.classList).toContain('state-badge-unconfirmed');
+      expect(badge?.classList).not.toContain('state-badge-failed');
+      expect(stateIcon(row)).toBe('schedule');
+      const icon = row.querySelector('mat-icon.state-icon');
+      expect(icon?.classList).toContain('state-icon-unconfirmed');
+      expect(icon?.classList).not.toContain('state-icon-failed');
+      expect(icon?.getAttribute('aria-hidden')).toBe('true');
+      expect(row.classList).not.toContain('dut-row-failed');
+      expect(inRow(row, 'labqual-row-spinner')).toBeNull();
+
+      const note = inRow(row, 'labqual-row-error');
+      expect(trimmedText(note)).toBe('Extra run needs confirmation.');
+      expect(note?.classList).toContain('row-note');
+      expect(note?.classList).not.toContain('row-error');
+
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      expect(text).not.toContain('Failed');
+      expect(text).not.toContain('failed');
+      expect(text).not.toContain('Retry');
+      expect(text.toLowerCase()).not.toContain('supplemental');
+    });
+
+    it('is not counted as failed and shows no summary when nothing is launching', () => {
+      const fixture = create([
+        {dutHostname: 'dut-1', state: 'launched'},
+        UNCONFIRMED_ROW,
+        {dutHostname: 'dut-3', state: 'pending'},
+      ]);
+      expect(byTestId(fixture, 'labqual-failed-count')).toBeNull();
+      expect(byTestId(fixture, 'labqual-progress')).toBeNull();
+      expect(byTestId(fixture, 'labqual-summary')).toBeNull();
+
+      // While another row launches, only the progress count is shown.
+      fixture.componentRef.setInput('rows', [
+        {dutHostname: 'dut-1', state: 'launching'},
+        UNCONFIRMED_ROW,
+      ]);
+      fixture.detectChanges();
+      expect(trimmedText(byTestId(fixture, 'labqual-summary'))).toBe(
+        'Launched on 0 of 2 DUTs'
+      );
+      expect(byTestId(fixture, 'labqual-failed-count')).toBeNull();
+    });
+
+    it('counts only the ordinary failed rows next to it', () => {
+      const fixture = create([
+        {dutHostname: 'dut-1', state: 'failed', error: 'boom'},
+        UNCONFIRMED_ROW,
+        {...UNCONFIRMED_ROW, dutHostname: 'dut-3'},
+      ]);
+      expect(trimmedText(byTestId(fixture, 'labqual-failed-count'))).toBe(
+        '1 failed'
+      );
+      expect(trimmedText(byTestId(fixture, 'labqual-summary'))).toBe(
+        '1 failed'
+      );
+      const rows = rowEls(fixture);
+      expect(rows.map(row => row.classList.contains('dut-row-failed'))).toEqual(
+        [true, false, false]
+      );
+      expect(
+        rows.map(row => trimmedText(inRow(row, 'labqual-row-state')))
+      ).toEqual(['Failed', 'Needs confirmation', 'Needs confirmation']);
+      expect(rows.map(stateIcon)).toEqual([
+        'error_outline',
+        'schedule',
+        'schedule',
+      ]);
+      expect(
+        rows.map(row => inRow(row, 'labqual-row-error')?.className ?? '')
+      ).toEqual([
+        jasmine.stringContaining('row-error'),
+        jasmine.stringContaining('row-note'),
+        jasmine.stringContaining('row-note'),
+      ]);
+      expect(
+        rows.map(row => {
+          const btn = inRow(row, 'labqual-retry-btn');
+          return [trimmedText(btn), btn?.getAttribute('aria-label')];
+        })
+      ).toEqual([
+        ['Retry', 'Retry dut-1'],
+        ['Launch', 'Launch on dut-2'],
+        ['Launch', 'Launch on dut-3'],
+      ]);
+    });
+
+    it('offers Launch on the same button, with the Retry handler and focus target', () => {
+      const fixture = create([
+        {dutHostname: 'dut-1', state: 'launched'},
+        UNCONFIRMED_ROW,
+      ]);
+      const buttons = (
+        fixture.nativeElement as HTMLElement
+      ).querySelectorAll<HTMLButtonElement>(
+        '[data-testid="labqual-retry-btn"]'
+      );
+      expect(buttons.length).toBe(1);
+      const launchBtn = buttons[0];
+      expect(trimmedText(launchBtn)).toBe('Launch');
+      expect(launchBtn.querySelector('mat-icon')?.textContent?.trim()).toBe(
+        'play_arrow'
+      );
+      expect(launchBtn.getAttribute('aria-label')).toBe('Launch on dut-2');
+      expect(launchBtn.getAttribute('data-dut-hostname')).toBe('dut-2');
+      expect(launchBtn.getAttribute('type')).toBe('button');
+      expect(launchBtn.disabled).toBeFalse();
+
+      const launched: string[] = [];
+      fixture.componentInstance.retryDut.subscribe(host => launched.push(host));
+      launchBtn.click();
+      expect(launched).toEqual(['dut-2']);
+      expect(fixture.componentInstance.focusRetry('dut-2')).toBeTrue();
+      expect(document.activeElement).toBe(launchBtn);
+    });
+
+    it('disables Launch by the same rule as Retry', () => {
+      const fixture = create(
+        [
+          {dutHostname: 'dut-1', state: 'failed', error: 'boom'},
+          UNCONFIRMED_ROW,
+        ],
+        true
+      );
+      const buttons = Array.from(
+        (
+          fixture.nativeElement as HTMLElement
+        ).querySelectorAll<HTMLButtonElement>(
+          '[data-testid="labqual-retry-btn"]'
+        )
+      );
+      expect(buttons.map(btn => trimmedText(btn))).toEqual(['Retry', 'Launch']);
+      expect(buttons.map(btn => btn.disabled)).toEqual([true, true]);
+      expect(fixture.componentInstance.focusRetry('dut-2')).toBeFalse();
+
+      const launched: string[] = [];
+      fixture.componentInstance.retryDut.subscribe(host => launched.push(host));
+      buttons[1].click();
+      expect(launched).toEqual([]);
+
+      fixture.componentRef.setInput('retryDisabled', false);
+      fixture.detectChanges();
+      expect(buttons.map(btn => btn.disabled)).toEqual([false, false]);
+      buttons[1].click();
+      expect(launched).toEqual(['dut-2']);
+    });
+
+    it('renders no note line when the row carries no text', () => {
+      const fixture = create([
+        {dutHostname: 'dut-2', state: 'failed', supplementalRequired: true},
+      ]);
+      const row = rowEls(fixture)[0];
+      expect(inRow(row, 'labqual-row-error')).toBeNull();
+      expect(trimmedText(inRow(row, 'labqual-row-state'))).toBe(
+        'Needs confirmation'
+      );
+      expect(trimmedText(inRow(row, 'labqual-retry-btn'))).toBe('Launch');
+      expect(byTestId(fixture, 'labqual-summary')).toBeNull();
+    });
   });
 
   it('tracks rows by dutHostname and links by index and url', () => {
@@ -231,7 +598,7 @@ describe('LabqualDutResultsComponent', () => {
     const resolvingChip = el.querySelector(
       '[data-testid="labqual-link-resolving"]'
     );
-    expect(resolvingChip?.textContent).toContain('Waiting for LUCI build...');
+    expect(trimmedText(resolvingChip)).toBe('Waiting for job link...');
     expect(resolvingChip?.getAttribute('aria-live')).toBeNull();
 
     trackLinkSpy.calls.reset();
@@ -275,14 +642,16 @@ describe('LabqualDutResultsComponent', () => {
     fixture.detectChanges();
 
     expect(
-      updatedRows[0].querySelector('[data-testid="labqual-build-link"]')
-        ?.textContent
-    ).toContain('LUCI build b8723419901');
+      trimmedText(
+        updatedRows[0].querySelector('[data-testid="labqual-build-link"]')
+      )
+    ).toBe('Job b8723419901');
     const fallbackChip = updatedRows[1].querySelector(
       '[data-testid="labqual-link-fallback"]'
     );
-    expect(fallbackChip?.textContent).toContain(
-      'Queued \u2014 check View jobs'
+    expect(trimmedText(fallbackChip)).toBe('Queued \u2014 check View Jobs');
+    expect(fallbackChip?.getAttribute('title')).toBe(
+      "Job link isn't ready yet. Open View Jobs to check status."
     );
     expect(fallbackChip?.getAttribute('aria-live')).toBeNull();
     expect(el.innerHTML).not.toContain('scheduke-admin-task');

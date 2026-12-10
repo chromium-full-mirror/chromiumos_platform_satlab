@@ -1,6 +1,7 @@
 import {IDutLaunchProgress} from '../../models/presets';
 import {
   computeLaunchDialogTitle,
+  dutRowTone,
   formatDutCount,
   hasPendingLabqualRow,
   isLabqualRetryDisabled,
@@ -18,6 +19,55 @@ describe('labqual-helpers', () => {
     expect(formatDutCount(1)).toBe('1 DUT');
     expect(formatDutCount(0)).toBe('0 DUTs');
     expect(formatDutCount(3)).toBe('3 DUTs');
+  });
+
+  describe('dutRowTone', () => {
+    it('is the launch state for every ordinary row', () => {
+      expect(dutRowTone({dutHostname: 'd', state: 'pending'})).toBe('pending');
+      expect(dutRowTone({dutHostname: 'd', state: 'launching'})).toBe(
+        'launching'
+      );
+      expect(dutRowTone({dutHostname: 'd', state: 'launched'})).toBe(
+        'launched'
+      );
+      expect(dutRowTone({dutHostname: 'd', state: 'failed', error: 'e'})).toBe(
+        'failed'
+      );
+      expect(
+        dutRowTone({
+          dutHostname: 'd',
+          state: 'failed',
+          error: 'e',
+          supplementalRequired: false,
+        })
+      ).toBe('failed');
+    });
+
+    it('is unconfirmed only for a failed row waiting for the extra-run confirmation', () => {
+      expect(
+        dutRowTone({
+          dutHostname: 'd',
+          state: 'failed',
+          error: 'Extra run needs confirmation.',
+          supplementalRequired: true,
+        })
+      ).toBe('unconfirmed');
+      // The flag alone never turns a row that is not failed into a prompt.
+      expect(
+        dutRowTone({
+          dutHostname: 'd',
+          state: 'launched',
+          supplementalRequired: true,
+        })
+      ).toBe('launched');
+      expect(
+        dutRowTone({
+          dutHostname: 'd',
+          state: 'pending',
+          supplementalRequired: true,
+        })
+      ).toBe('pending');
+    });
   });
 
   it('parses, deduplicates, and trims manual hostnames', () => {
@@ -98,7 +148,26 @@ describe('labqual-helpers', () => {
     ).toBe('Launched LQ on 1 of 3 DUTs');
   });
 
-  it('resolves batch supplemental transitions and retry failures', () => {
+  it('never titles a row waiting for the extra-run confirmation as a failed launch', () => {
+    expect(
+      computeLaunchDialogTitle(
+        'LQ',
+        null,
+        [
+          {dutHostname: 'd1', state: 'launched'},
+          {
+            dutHostname: 'd2',
+            state: 'failed',
+            error: 'Extra run needs confirmation.',
+            supplementalRequired: true,
+          },
+        ],
+        false
+      )
+    ).toBe('Launched LQ on 1 of 2 DUTs');
+  });
+
+  it('resolves batch supplemental transitions', () => {
     const batchWithSup: IDutLaunchProgress[] = [
       {dutHostname: 'dut-1', state: 'launched'},
       {
@@ -170,20 +239,30 @@ describe('labqual-helpers', () => {
       rows: batchWithSup,
       promptSupplemental: false,
     });
+  });
 
+  describe('resolveLabqualRetryFailure', () => {
     const supErr = {message: 'supplemental confirmation required'};
-    expect(
-      resolveLabqualRetryFailure(
-        [{dutHostname: 'dut-1', state: 'launching'}],
-        'dut-1',
-        supErr,
-        false,
-        'fallback'
-      )
-    ).toEqual({rows: [], promptSupplemental: true});
+    const rawErr = {
+      message:
+        '  rpc error: code = Internal desc = stage firmware: gs://bucket/path  ',
+    };
+    const rawDetail =
+      'rpc error: code = Internal desc = stage firmware: gs://bucket/path';
 
-    expect(
-      resolveLabqualRetryFailure(
+    it('returns to the form when a first supplemental error leaves nothing launched', () => {
+      expect(
+        resolveLabqualRetryFailure(
+          [{dutHostname: 'dut-1', state: 'launching'}],
+          'dut-1',
+          supErr,
+          false
+        )
+      ).toEqual({rows: [], promptSupplemental: true});
+    });
+
+    it('keeps the rows and marks the row as waiting for confirmation when a DUT already launched', () => {
+      const transition = resolveLabqualRetryFailure(
         [
           {dutHostname: 'dut-1', state: 'launched'},
           {dutHostname: 'dut-2', state: 'launching'},
@@ -191,35 +270,133 @@ describe('labqual-helpers', () => {
         'dut-2',
         supErr,
         false
-      )
-    ).toEqual({
-      rows: [
-        {dutHostname: 'dut-1', state: 'launched'},
-        {
-          dutHostname: 'dut-2',
-          state: 'failed',
-          error: 'supplemental confirmation required',
-        },
-      ],
-      promptSupplemental: true,
+      );
+      expect(transition).toEqual({
+        rows: [
+          {dutHostname: 'dut-1', state: 'launched'},
+          {
+            dutHostname: 'dut-2',
+            state: 'failed',
+            error: 'Extra run needs confirmation.',
+            supplementalRequired: true,
+          },
+        ],
+        promptSupplemental: true,
+      });
+      // Not a failure: the row carries no raw error for Technical details.
+      expect('errorDetail' in transition.rows[1]).toBeFalse();
+      expect(dutRowTone(transition.rows[1])).toBe('unconfirmed');
     });
 
-    expect(
-      resolveLabqualRetryFailure(
+    it('keeps the rows when another DUT has a non-supplemental failure', () => {
+      const transition = resolveLabqualRetryFailure(
+        [
+          {dutHostname: 'dut-1', state: 'failed', error: 'timeout'},
+          {dutHostname: 'dut-2', state: 'launching'},
+        ],
+        'dut-2',
+        supErr,
+        false
+      );
+      expect(transition).toEqual({
+        rows: [
+          {dutHostname: 'dut-1', state: 'failed', error: 'timeout'},
+          {
+            dutHostname: 'dut-2',
+            state: 'failed',
+            error: 'Extra run needs confirmation.',
+            supplementalRequired: true,
+          },
+        ],
+        promptSupplemental: true,
+      });
+    });
+
+    it('reports a supplemental error after confirmation as an ordinary opaque failure without prompting', () => {
+      const transition = resolveLabqualRetryFailure(
         [{dutHostname: 'dut-1', state: 'launching'}],
         'dut-1',
         supErr,
         true
-      )
-    ).toEqual({
-      rows: [
-        {
-          dutHostname: 'dut-1',
-          state: 'failed',
-          error: 'supplemental confirmation required',
-        },
-      ],
-      promptSupplemental: false,
+      );
+      expect(transition).toEqual({
+        rows: [
+          {
+            dutHostname: 'dut-1',
+            state: 'failed',
+            error: "Couldn't launch on this DUT. See Technical details.",
+            errorDetail: 'supplemental confirmation required',
+          },
+        ],
+        promptSupplemental: false,
+      });
+      expect('supplementalRequired' in transition.rows[0]).toBeFalse();
+      expect(dutRowTone(transition.rows[0])).toBe('failed');
+    });
+
+    it('puts the friendly summary on the row and keeps the raw gs:// error as errorDetail', () => {
+      for (const alreadyConfirmed of [false, true]) {
+        expect(
+          resolveLabqualRetryFailure(
+            [
+              {dutHostname: 'dut-1', state: 'launching'},
+              {dutHostname: 'dut-2', state: 'failed', error: 'earlier'},
+            ],
+            'dut-1',
+            rawErr,
+            alreadyConfirmed
+          )
+        )
+          .withContext(`alreadyConfirmed=${alreadyConfirmed}`)
+          .toEqual({
+            rows: [
+              {
+                dutHostname: 'dut-1',
+                state: 'failed',
+                error: "Couldn't launch on this DUT. See Technical details.",
+                errorDetail: rawDetail,
+              },
+              {dutHostname: 'dut-2', state: 'failed', error: 'earlier'},
+            ],
+            promptSupplemental: false,
+          });
+      }
+    });
+
+    it('shows a short plain message as a sentence and omits errorDetail when there is no message', () => {
+      const rows: IDutLaunchProgress[] = [
+        {dutHostname: 'dut-1', state: 'launching'},
+      ];
+      expect(
+        resolveLabqualRetryFailure(
+          rows,
+          'dut-1',
+          {code: 3, message: 'DUT offline'},
+          false
+        )
+      ).toEqual({
+        rows: [
+          {
+            dutHostname: 'dut-1',
+            state: 'failed',
+            error: 'DUT offline.',
+            errorDetail: 'DUT offline',
+          },
+        ],
+        promptSupplemental: false,
+      });
+      const noMessage = resolveLabqualRetryFailure(rows, 'dut-1', null, false);
+      expect(noMessage).toEqual({
+        rows: [
+          {
+            dutHostname: 'dut-1',
+            state: 'failed',
+            error: "Couldn't launch on this DUT.",
+          },
+        ],
+        promptSupplemental: false,
+      });
+      expect('errorDetail' in noMessage.rows[0]).toBeFalse();
     });
   });
 

@@ -3,10 +3,13 @@ import {
   IAssignmentView,
   ILaunchPresetParams,
   IPresetView,
-  PresetTab,
 } from '../models/presets';
-import {isSupplementalConfirmationError} from '../models/presets';
-import {extractErrorMessage} from './error-helpers';
+import {
+  extractFriendlyError,
+  isSupplementalConfirmationError,
+} from '../models/presets';
+import {classifyDutStatus, getDutPools} from './dut-helpers';
+export * from './dut-helpers';
 export {isSupplementalConfirmationError};
 
 /**
@@ -27,78 +30,8 @@ export interface ILaunchPresetDialogData extends IDutDialogContext {
 }
 
 /**
- * Returns true when an enrolled DUT is currently in the ready state.
- */
-export function isDutReady(dut: IDut): boolean {
-  return (dut.status ?? '').trim().toLowerCase() === 'ready';
-}
-
-/**
- * Sorts DUTs with ready devices first, then alphabetically by hostname.
- */
-export function sortDutsReadyFirst(duts: readonly IDut[]): IDut[] {
-  return [...duts].sort((a, b) => {
-    const aReady = isDutReady(a);
-    const bReady = isDutReady(b);
-    if (aReady !== bReady) {
-      return aReady ? -1 : 1;
-    }
-    return a.hostname.localeCompare(b.hostname);
-  });
-}
-
-/**
- * Formats a DUT option label, omitting the status suffix when it is unknown
- * (e.g. "dut-1 (ready)" or just "dut-1").
- */
-export function formatDutOptionLabel(dut: IDut): string {
-  const status = (dut.status ?? '').trim();
-  return status ? `${dut.hostname} (${status})` : dut.hostname;
-}
-
-/**
- * Returns the distinct, trimmed, sorted pools a DUT belongs to.
- */
-export function getDutPools(dut: IDut | null | undefined): string[] {
-  const pools = new Set<string>();
-  for (const pool of dut?.pools ?? []) {
-    const trimmed = pool.trim();
-    if (trimmed) {
-      pools.add(trimmed);
-    }
-  }
-  return Array.from(pools).sort((a, b) => a.localeCompare(b));
-}
-
-/**
- * Formats a pool option label with live ready/total DUT counts when matching
- * DUTs are known (e.g. "partner-dvt-pool (2/2 ready)").
- */
-export function formatPoolOptionLabel(
-  pool: string,
-  duts: readonly IDut[]
-): string {
-  let total = 0;
-  let ready = 0;
-  for (const dut of duts) {
-    const inPool = (dut.pools ?? []).some(p => p.trim() === pool);
-    if (!inPool) {
-      continue;
-    }
-    total++;
-    if (isDutReady(dut)) {
-      ready++;
-    }
-  }
-  if (total === 0) {
-    return pool;
-  }
-  return `${pool} (${ready}/${total} ready)`;
-}
-
-/**
  * Returns true when `input` is a non-empty OS build that differs from the
- * assignment's cycle build. Both sides are trimmed so whitespace padding never
+ * checklist's assigned build. Both sides are trimmed so whitespace padding never
  * produces a false override.
  */
 export function isOsBuildOverride(input: string, cycleBuild: string): boolean {
@@ -118,12 +51,28 @@ const LUCI_HOST_PATTERNS: readonly RegExp[] = [
 const MAX_LINK_LABEL_LENGTH = 56;
 
 /**
+ * Returns the default hint of an OS build field: the checklist's assigned
+ * build when it has one, otherwise whether a build must be entered.
+ */
+export function formatOsBuildHint(
+  assignedBuild: string,
+  optional = false
+): string {
+  const build = (assignedBuild ?? '').trim();
+  if (build) {
+    return `Assigned build ${build}. Edit to use a different build.`;
+  }
+  return optional
+    ? 'Optional. Leave blank to use the Satlab stable OS version.'
+    : 'Required. Enter the Android Desktop OS build ID.';
+}
+
+/**
  * Formats a validated HTTPS build URL into a scannable label.
  *
- * Only labels a URL as "LUCI build b<id>" when it is served from a known LUCI
- * host and its path has a canonical `/b/<digits>`, `b<digits>`, or numeric
- * final build segment. Everything else falls back to a clean, truncated
- * host + path.
+ * Only labels a URL as "Job b<id>" when it is served from a known LUCI host
+ * and its path has a canonical `/b/<digits>`, `b<digits>`, or numeric final
+ * build segment. Everything else falls back to a clean, truncated host + path.
  */
 export function formatLuciBuildLabel(safeUrl: string): string {
   let parsed: URL;
@@ -138,15 +87,15 @@ export function formatLuciBuildLabel(safeUrl: string): string {
     const bIndex = segments.findIndex(seg => seg.toLowerCase() === 'b');
     const afterB = bIndex >= 0 ? segments[bIndex + 1] ?? '' : '';
     if (/^\d+$/.test(afterB)) {
-      return `LUCI build b${afterB}`;
+      return `Job b${afterB}`;
     }
 
     const last = segments[segments.length - 1] ?? '';
     if (/^b\d+$/i.test(last)) {
-      return `LUCI build b${last.slice(1)}`;
+      return `Job b${last.slice(1)}`;
     }
     if (/^\d+$/.test(last)) {
-      return `LUCI build b${last}`;
+      return `Job b${last}`;
     }
   }
 
@@ -156,24 +105,24 @@ export function formatLuciBuildLabel(safeUrl: string): string {
     : hostPath;
 }
 
-const TAB_LABELS: Readonly<Record<PresetTab, string>> = {
-  SUITE: 'Suite',
-  TEST: 'Test',
-  TESTPLAN: 'Testplan',
-  AVL: 'AVL',
-  LABQUAL: 'LabQual',
-  UNKNOWN: 'Unsupported',
-};
+export const SUPPLEMENTAL_NOW_REQUIRED_MESSAGE =
+  'This checklist was completed while this dialog was open. Confirm an ' +
+  'extra run below to launch anyway.';
 
-export function formatPresetTabLabel(tab: PresetTab): string {
-  return TAB_LABELS[tab] ?? 'Unsupported';
+export const LAUNCH_FALLBACK_ERROR = "Couldn't launch this preset.";
+
+/** Partner copy used when classifying a failed launch call. */
+export interface ILaunchErrorCopy {
+  /** Shown when the server newly asks to confirm an extra run. */
+  readonly supplementalRequired: string;
+  /** Summary used when the raw error cannot be shown. */
+  readonly fallback: string;
 }
 
-export const SUPPLEMENTAL_NOW_REQUIRED_MESSAGE =
-  'This checklist was completed while this dialog was open. Confirm a ' +
-  'supplemental run below to launch anyway.';
-
-export const LAUNCH_FALLBACK_ERROR = 'Failed to launch preset.';
+const SINGLE_LAUNCH_ERROR_COPY: ILaunchErrorCopy = {
+  supplementalRequired: SUPPLEMENTAL_NOW_REQUIRED_MESSAGE,
+  fallback: LAUNCH_FALLBACK_ERROR,
+};
 
 export function resolveSingleDutPool(
   pools: readonly string[],
@@ -183,10 +132,6 @@ export function resolveSingleDutPool(
     return pools[0];
   }
   return pools.length === 0 || !pools.includes(currentPool) ? '' : currentPool;
-}
-
-export function cliPreviewTokens(preview: string): string[] {
-  return preview.trim().split(/\s+/).filter(Boolean);
 }
 
 export function buildPresetLaunchParams(opts: {
@@ -229,25 +174,35 @@ export function formatDutsErrorWarning(
   return `${dutsError} ${manual}`;
 }
 
-export interface ISingleLaunchErrorResolution {
+export interface ILaunchErrorResolution {
   readonly promptSupplemental: boolean;
+  /** Partner-facing text for the dialog's error box. */
   readonly message: string;
+  /** Raw error for Technical details; empty for a confirmation prompt. */
+  readonly detail: string;
 }
 
-/** Classifies a single-target LaunchPreset error into supplemental prompt vs text. */
-export function resolveSingleLaunchError(
+/**
+ * Classifies a failed launch call: a prompt to confirm an extra run when the
+ * server newly requires it, otherwise a friendly summary plus raw detail.
+ */
+export function resolveLaunchError(
   err: unknown,
-  alreadyConfirmed: boolean
-): ISingleLaunchErrorResolution {
+  alreadyConfirmed: boolean,
+  copy: ILaunchErrorCopy = SINGLE_LAUNCH_ERROR_COPY
+): ILaunchErrorResolution {
   if (!alreadyConfirmed && isSupplementalConfirmationError(err)) {
     return {
       promptSupplemental: true,
-      message: SUPPLEMENTAL_NOW_REQUIRED_MESSAGE,
+      message: copy.supplementalRequired,
+      detail: '',
     };
   }
+  const friendly = extractFriendlyError(err, copy.fallback);
   return {
     promptSupplemental: false,
-    message: extractErrorMessage(err, LAUNCH_FALLBACK_ERROR),
+    message: friendly.summary,
+    detail: friendly.detail,
   };
 }
 
@@ -268,16 +223,23 @@ export function resolveInitialSelections(
     isLabqual || preset.requiresOsBuild
       ? (assignment.osBuild ?? '').trim()
       : '';
-  const singleDut =
-    isSingleDut && availableDuts.length === 1 ? availableDuts[0].hostname : '';
+  // A lone DUT is pre-selected when it is ready or only busy (the run will
+  // queue), never when it is not ready: a broken DUT is not launched on
+  // without the user picking it.
+  const loneUsableDut =
+    availableDuts.length === 1 &&
+    classifyDutStatus(availableDuts[0].status, availableDuts[0].isBusy) !==
+      'not-ready'
+      ? availableDuts[0]
+      : null;
+  const singleDut = isSingleDut && loneUsableDut ? loneUsableDut.hostname : '';
   let pool = '';
   if (!isSingleDut && needsPool && availablePools.length === 1) {
     pool = availablePools[0];
   } else if (singleDut) {
-    pool = resolveSingleDutPool(getDutPools(availableDuts[0]), '');
+    pool = resolveSingleDutPool(getDutPools(loneUsableDut), '');
   }
-  const duts =
-    isLabqual && availableDuts.length === 1 ? [availableDuts[0].hostname] : [];
+  const duts = isLabqual && loneUsableDut ? [loneUsableDut.hostname] : [];
   return {osBuild, pool, dut: singleDut, duts};
 }
 

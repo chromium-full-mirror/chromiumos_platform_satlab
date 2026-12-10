@@ -503,7 +503,45 @@ describe('PresetsDashboardService', () => {
           dutHostname: 'dut-1',
           state: 'failed',
           error:
-            'Request timed out. Jobs may still be launching \u2014 check View jobs.',
+            'Request timed out. Jobs may still be starting \u2014 check View Jobs before relaunching.',
+          errorDetail: 'deadline exceeded',
+        },
+        {dutHostname: 'dut-2', state: 'launched', result: res2},
+      ]);
+    });
+
+    it('treats a supplemental error after confirmation as an ordinary failure and keeps going', async () => {
+      const res2: ILaunchPresetResult = {
+        presetId: 'p-lq',
+        buildLinks: ['https://ci.chromium.org/ui/b/2'],
+        cliPreview: 'shivas labqual dut-2',
+      };
+      rpcSpy.launchPreset.and.returnValues(
+        Promise.reject({
+          code: 9,
+          message:
+            'supplemental confirmation required for completed assignment',
+        }),
+        Promise.resolve(res2)
+      );
+
+      const emissions = await lastValueFrom(
+        service
+          .launchPresetSequentially(
+            {assignmentId: 'a-1', presetId: 'p-lq', confirmSupplemental: true},
+            ['dut-1', 'dut-2']
+          )
+          .pipe(toArray())
+      );
+
+      expect(rpcSpy.launchPreset).toHaveBeenCalledTimes(2);
+      expect(emissions[emissions.length - 1]).toEqual([
+        {
+          dutHostname: 'dut-1',
+          state: 'failed',
+          error: "Couldn't launch on this DUT. See Technical details.",
+          errorDetail:
+            'supplemental confirmation required for completed assignment',
         },
         {dutHostname: 'dut-2', state: 'launched', result: res2},
       ]);
@@ -541,7 +579,7 @@ describe('PresetsDashboardService', () => {
         {
           dutHostname: 'dut-2',
           state: 'failed',
-          error: 'supplemental confirmation required for completed assignment',
+          error: 'Extra run needs confirmation.',
           supplementalRequired: true,
         },
         {dutHostname: 'dut-3', state: 'pending'},

@@ -3,22 +3,16 @@
 </h2>
 
 <mat-dialog-content class="dialog-content">
+  <div class="dialog-main">
   <div class="dialog-subtitle mb-4 flex flex-wrap items-center gap-1.5" data-testid="dialog-subtitle">
     <span class="font-medium text-[#3c4043]">{{ assignment.displayName }}</span>
     <span class="meta-sep" aria-hidden="true">&middot;</span>
     <span>{{ deviceLabel }}</span>
-    <span class="meta-sep" aria-hidden="true">&middot;</span>
-    <span>{{ tabLabel }} v{{ preset.presetVersion }}</span>
-    <ng-container *ngIf="isSingleDut">
-      <span class="meta-sep" aria-hidden="true">&middot;</span>
-      <span>1 DUT</span>
-    </ng-container>
   </div>
 
-  <div *ngIf="preset.description && !showResults()" class="notes-box mb-4" data-testid="preset-notes">
-    <span class="notes-label font-medium">Preset notes:</span>
+  <p *ngIf="preset.description && !showResults()" class="preset-notes mt-0 mb-4" data-testid="preset-notes">
     {{ preset.description }}
-  </div>
+  </p>
 
   <div
     *ngIf="errorMessage()"
@@ -40,50 +34,14 @@
           <mat-icon class="status-icon shrink-0">check_circle_outline</mat-icon>
           <span>Launched successfully.</span>
         </div>
-        <div *ngIf="res.buildLinks.length > 0" class="flex flex-wrap items-center justify-end gap-1.5">
-          <ng-container *ngFor="let link of res.buildLinks">
-            <a
-              *ngIf="safeLink(link) as safeHref; else unsafeLinkTpl"
-              [href]="safeHref"
-              [title]="safeHref"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="luci-link inline-flex max-w-full items-center gap-1.5 rounded-lg text-[13px] font-medium tabular-nums"
-              data-testid="build-link"
-            >
-              <span class="truncate">{{ formatBuildLink(safeHref) }}</span>
-              <mat-icon class="link-icon shrink-0">open_in_new</mat-icon>
-            </a>
-            <ng-template #unsafeLinkTpl>
-              <span class="unsafe-link-text text-xs" data-testid="unsafe-link">
-                Blocked non-HTTPS link: {{ link }}
-              </span>
-            </ng-template>
-          </ng-container>
+        <div *ngIf="res.buildLinks.length > 0" class="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
+          <app-build-link-chip
+            *ngFor="let link of res.buildLinks"
+            [url]="link"
+            linkTestId="build-link"
+            unsafeLinkTestId="unsafe-link"
+          />
         </div>
-      </div>
-
-      <div *ngIf="res.cliPreview" class="cli-card overflow-hidden rounded-lg">
-        <div class="cli-card-header flex items-center justify-between py-1.5 pr-2.5 pl-3.5">
-          <span class="cli-card-label text-xs font-medium">Executed command</span>
-          <button
-            type="button"
-            class="copy-btn inline-flex cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium"
-            [class.copy-btn-copied]="copiedCli()"
-            (click)="copyCliPreview()"
-            data-testid="copy-cli-btn"
-          >
-            <mat-icon class="link-icon shrink-0">
-              {{ copiedCli() ? 'check' : copyFailed() ? 'error_outline' : 'content_copy' }}
-            </mat-icon>
-            <span>{{ copiedCli() ? 'Copied' : copyFailed() ? 'Copy failed' : 'Copy' }}</span>
-          </button>
-        </div>
-        <pre class="cli-preview m-0 text-xs" data-testid="cli-preview"><ng-container
-          *ngFor="let token of cliPreviewTokens(res.cliPreview); let last = last"
-        ><span class="cli-token inline-block whitespace-nowrap">{{ token }}</span><ng-container
-          *ngIf="!last"
-        > </ng-container></ng-container></pre>
       </div>
     </ng-container>
 
@@ -100,8 +58,8 @@
           data-testid="supplemental-checkbox"
         >
           <span class="supplemental-label">
-            This checklist is completed. Confirm launching a supplemental run
-            (will not replace completed results).
+            This checklist is complete. Confirm launching an extra run
+            (existing results won't be replaced).
           </span>
         </mat-checkbox>
       </div>
@@ -137,8 +95,8 @@
           class="notes-box"
           data-testid="duts-loading-note"
         >
-          Enrolled DUTs were still loading when this dialog opened. Reopen it
-          to pick from the list, or enter details manually.
+          The DUT list was still loading when this dialog opened. Reopen it to
+          pick from the list, or enter details manually.
         </div>
       </ng-template>
 
@@ -162,7 +120,7 @@
               {{ dutOptionLabel(dut) }}
             </mat-option>
           </mat-select>
-          <mat-hint>Select one DUT to run this preset on</mat-hint>
+          <mat-hint>Select one DUT to run this preset on.</mat-hint>
         </mat-form-field>
 
         <ng-template #manualSingleDutTpl>
@@ -180,7 +138,7 @@
             <mat-hint>{{
               dutsError || dutsLoading
                 ? 'DUT list unavailable. Enter the DUT hostname.'
-                : 'No enrolled ' + deviceLabel + ' DUTs detected'
+                : 'No ' + deviceLabel + ' DUTs found. Enter a DUT hostname or check Manage DUTs.'
             }}</mat-hint>
           </mat-form-field>
         </ng-template>
@@ -193,7 +151,7 @@
           subscriptSizing="dynamic"
           class="w-full"
         >
-          <mat-label>Target DUTs (LabQual)</mat-label>
+          <mat-label>Target DUTs</mat-label>
           <mat-select
             multiple
             name="duts"
@@ -207,12 +165,12 @@
               {{ dutOptionLabel(dut) }}
             </mat-option>
           </mat-select>
-          <mat-hint>Select one or more DUTs (one LabQual run is launched per DUT)</mat-hint>
+          <mat-hint>Select one or more DUTs (one run per DUT).</mat-hint>
         </mat-form-field>
 
         <ng-template #manualLabqualDutsTpl>
           <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-full">
-            <mat-label>Target DUTs (LabQual)</mat-label>
+            <mat-label>Target DUTs</mat-label>
             <input
               matInput
               name="duts"
@@ -225,17 +183,10 @@
             <mat-hint data-testid="labqual-duts-hint">{{
               dutsError || dutsLoading
                 ? 'DUT list unavailable. Enter hostnames separated by commas.'
-                : 'No enrolled DUTs found for ' +
-                  deviceLabel +
-                  '. Enroll a DUT first, or enter hostnames separated by commas.'
+                : 'No ' + deviceLabel + ' DUTs found. Enter hostnames separated by commas, or check Manage DUTs.'
             }}</mat-hint>
           </mat-form-field>
         </ng-template>
-
-        <div class="notes-box">
-          Firmware version is applied automatically from the assignment cycle
-          (or Satlab stable firmware if unset).
-        </div>
       </ng-container>
 
       <ng-container *ngIf="needsPool">
@@ -278,7 +229,7 @@
               panelClass="dashboard-select-panel"
               data-testid="pool-select"
             ></mat-select>
-            <mat-hint>Select a DUT first</mat-hint>
+            <mat-hint>Select a DUT above to see its pools.</mat-hint>
           </mat-form-field>
 
           <ng-template #manualPoolTpl>
@@ -295,10 +246,10 @@
               />
               <mat-hint>{{
                 isSingleDut
-                  ? 'Enter the pool the selected DUT belongs to'
+                  ? 'Enter the pool the selected DUT belongs to.'
                   : dutsError || dutsLoading
                   ? 'Pool list unavailable. Enter the pool name.'
-                  : 'No enrolled pools detected for ' + deviceLabel
+                  : 'No pools found for ' + deviceLabel + '. Enter a pool name or check Manage DUTs.'
               }}</mat-hint>
             </mat-form-field>
           </ng-template>
@@ -317,19 +268,7 @@
         [cycleBuild]="assignment.osBuild"
         [overridden]="isOsBuildOverridden()"
         (resetToCycle)="resetOsBuild()"
-        [defaultHint]="
-          isLabqual
-            ? assignment.osBuild
-              ? 'Pre-filled from cycle (' +
-                assignment.osBuild +
-                '). Edit to override, or leave blank to use the cycle build.'
-              : 'Optional for LabQual. Leave blank to use Satlab stable OS version.'
-            : assignment.osBuild
-            ? 'Pre-filled from cycle (' +
-              assignment.osBuild +
-              '). Edit to override.'
-            : 'Required. Enter the Android Desktop OS build ID.'
-        "
+        [defaultHint]="osBuildHint"
         [board]="assignment.board"
         [model]="assignment.model"
         [targets]="buildTargets.osTargets"
@@ -342,8 +281,7 @@
 
       <ng-template #skipProvisionNoteTpl>
         <div class="notes-box" data-testid="skip-provision-note">
-          Skips OS provisioning: this preset runs on the DUT's current OS, so
-          no OS build is passed.
+          Uses the OS already on the DUT (no OS build is installed).
         </div>
       </ng-template>
 
@@ -357,8 +295,8 @@
         [required]="testBuildRequired"
         [defaultHint]="
           testBuildRequired
-            ? 'Required because this preset skips provisioning without a test branch.'
-            : 'Optional override for devices or branches without a pinned test build.'
+            ? 'Required. Select or enter a test build ID.'
+            : 'Optional. Leave blank to use the default test build.'
         "
         [board]="assignment.board"
         [model]="assignment.model"
@@ -371,6 +309,16 @@
         data-testid="test-build-field"
       />
 
+      <div
+        *ngIf="readinessWarning() as warning"
+        class="warning-box readiness-warning flex items-start gap-2 rounded-lg text-[13px]"
+        role="status"
+        data-testid="dut-readiness-warning"
+      >
+        <mat-icon class="status-icon shrink-0" aria-hidden="true">warning_amber</mat-icon>
+        <span class="min-w-0">{{ warning }}</span>
+      </div>
+
       <div *ngIf="requiresSupplementalConfirm()" class="warning-box" data-testid="supplemental-box">
         <mat-checkbox
           [checked]="confirmSupplemental()"
@@ -379,13 +327,16 @@
           data-testid="supplemental-checkbox"
         >
           <span class="supplemental-label">
-            This checklist is completed. Confirm launching a supplemental run
-            (will not replace completed results).
+            This checklist is complete. Confirm launching an extra run
+            (existing results won't be replaced).
           </span>
         </mat-checkbox>
       </div>
     </form>
   </ng-template>
+  </div>
+
+  <app-technical-details [rows]="technicalRows()" />
 </mat-dialog-content>
 
 <mat-dialog-actions align="end" class="dialog-actions">
@@ -401,7 +352,7 @@
     class="view-jobs-btn"
     data-testid="result-view-jobs-link"
   >
-    View jobs
+    View Jobs
     <mat-icon iconPositionEnd class="link-icon">arrow_forward</mat-icon>
   </a>
 

@@ -5,28 +5,8 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   font-family: $font-family;
 }
 
-.summary-bar {
-  border: 1px solid #e2e6ec;
-  background: #f6f8fa;
-  color: #1f2328;
-}
-
-.summary-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.dot-ok {
-  background: #1e8e3e;
-}
-
-.dot-err {
-  background: #d93025;
-}
-
-.dot-active {
-  background: #1a73e8;
+.summary-line {
+  color: #5f6368;
 }
 
 .failed-summary {
@@ -61,7 +41,8 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   color: #a50e0e;
 }
 
-.state-icon-pending {
+.state-icon-pending,
+.state-icon-unconfirmed {
   color: #5f6368;
 }
 
@@ -87,6 +68,11 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
 
 .row-error {
   color: #a50e0e;
+  overflow-wrap: anywhere;
+}
+
+.row-note {
+  color: #5f6368;
   overflow-wrap: anywhere;
 }
 

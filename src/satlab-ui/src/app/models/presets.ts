@@ -1,3 +1,10 @@
+import {
+  DUT_LAUNCH_FALLBACK_ERROR,
+  extractFriendlyError,
+  EXTRA_RUN_UNCONFIRMED_ERROR,
+  isSupplementalConfirmationError as isSuppErr,
+} from './preset-errors';
+
 export {extractFriendlyError, IFriendlyError} from './preset-errors';
 
 export type PresetTab =
@@ -233,4 +240,31 @@ export function extractPresetErrorMessage(
   }
   const msg = typeof message === 'string' ? message.trim() : '';
   return msg || fallback;
+}
+
+/**
+ * Builds the failed/unconfirmed DUT progress row from a LaunchPreset error.
+ * After the partner has already confirmed an extra run, a repeated
+ * supplemental error is treated as an ordinary opaque failure.
+ */
+export function toFailedDutProgress(
+  dutHostname: string,
+  err: unknown,
+  alreadyConfirmed = false
+): IDutLaunchProgress {
+  if (!alreadyConfirmed && isSuppErr(err)) {
+    return {
+      dutHostname,
+      state: 'failed',
+      error: EXTRA_RUN_UNCONFIRMED_ERROR,
+      supplementalRequired: true,
+    };
+  }
+  const friendly = extractFriendlyError(err, DUT_LAUNCH_FALLBACK_ERROR);
+  return {
+    dutHostname,
+    state: 'failed',
+    error: friendly.summary,
+    ...(friendly.detail ? {errorDetail: friendly.detail} : {}),
+  };
 }

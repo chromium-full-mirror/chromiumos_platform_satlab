@@ -1,10 +1,22 @@
 import {
+  DutLaunchState,
   IDutLaunchProgress,
   ILaunchPresetResult,
   isSupplementalConfirmationError,
+  toFailedDutProgress,
 } from '../../models/presets';
-import {LAUNCH_FALLBACK_ERROR} from '../dialog-helpers';
-import {extractErrorMessage} from '../error-helpers';
+
+/**
+ * How a row is presented: its launch state, except that a row waiting for the
+ * extra-run confirmation is `unconfirmed` rather than a failure.
+ */
+export type DutRowTone = DutLaunchState | 'unconfirmed';
+
+export function dutRowTone(row: IDutLaunchProgress): DutRowTone {
+  return row.state === 'failed' && row.supplementalRequired
+    ? 'unconfirmed'
+    : row.state;
+}
 
 /**
  * Formats a DUT count with singular or plural unit (e.g. "1 DUT", "3 DUTs").
@@ -172,19 +184,17 @@ export function resolveLabqualRetryFailure(
   rows: readonly IDutLaunchProgress[],
   dutHostname: string,
   err: unknown,
-  alreadyConfirmed: boolean,
-  fallbackError: string = LAUNCH_FALLBACK_ERROR
+  alreadyConfirmed: boolean
 ): ILabqualTransition {
   const promptSupplemental =
     !alreadyConfirmed && isSupplementalConfirmationError(err);
-  const updated = patchDutRow(rows, {
-    dutHostname,
-    state: 'failed',
-    error: extractErrorMessage(err, fallbackError),
-  });
-  const anyLaunched = updated.some(row => row.state === 'launched');
+  const updated = patchDutRow(
+    rows,
+    toFailedDutProgress(dutHostname, err, alreadyConfirmed)
+  );
   return {
-    rows: promptSupplemental && !anyLaunched ? [] : updated,
+    rows:
+      promptSupplemental && !hasPreservedLabqualOutcome(updated) ? [] : updated,
     promptSupplemental,
   };
 }
