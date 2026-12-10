@@ -869,14 +869,22 @@ export class SatlabRpcService {
 
   /**
    * Resolves a Scheduke Swarming tasklist URL to its LUCI Buildbucket build
-   * URL once Scheduke dispatches the build.
+   * URL once Scheduke dispatches the build. When `timeoutMs` is finite and
+   * `>= 1`, attaches a gRPC-Web deadline floored to integer ms and capped at
+   * 99,999,999 ms (8-digit gRPC `grpc-timeout` limit); smaller or non-finite
+   * values omit the deadline.
    */
   async taskBuildLink(
-    taskUrl: string
+    taskUrl: string,
+    timeoutMs?: number
   ): Promise<{buildLink: string; isReady: boolean}> {
     const req = new TaskBuildLinkRequest().setTaskUrl(taskUrl);
+    const metadata =
+      timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 1
+        ? deadlineMetadata(Math.min(Math.floor(timeoutMs), 99_999_999))
+        : {};
 
-    const resp = await this.client.taskBuildLink(req, {});
+    const resp = await this.client.taskBuildLink(req, metadata);
 
     return {
       buildLink: resp.getBuildLink(),

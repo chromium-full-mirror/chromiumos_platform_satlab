@@ -12,12 +12,8 @@ import {
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
-import {
-  DutLaunchState,
-  IDutLaunchProgress,
-  toSafeHttpsUrl,
-} from '../../models/presets';
-import {formatLuciBuildLabel} from '../dialog-helpers';
+import {DutLaunchState, IDutLaunchProgress} from '../../models/presets';
+import {BuildLinkChipComponent} from '../build-link-chip/build-link-chip.component';
 import {formatDutCount} from './labqual-helpers';
 
 const STATE_LABELS: Readonly<Record<DutLaunchState, string>> = {
@@ -31,6 +27,7 @@ const STATE_LABELS: Readonly<Record<DutLaunchState, string>> = {
   selector: 'app-labqual-dut-results',
   standalone: true,
   imports: [
+    BuildLinkChipComponent,
     CommonModule,
     MatButtonModule,
     MatIconModule,
@@ -79,15 +76,11 @@ export class LabqualDutResultsComponent {
     return STATE_LABELS[state];
   }
 
-  protected safeLink(url: string): string | null {
-    return toSafeHttpsUrl(url);
-  }
-
-  protected formatBuildLink(safeUrl: string): string {
-    return formatLuciBuildLabel(safeUrl);
-  }
-
   protected trackRow(_index: number, row: IDutLaunchProgress): string {
     return row.dutHostname;
+  }
+
+  protected trackLink(index: number, link: string): string {
+    return `${index}:${link}`;
   }
 }

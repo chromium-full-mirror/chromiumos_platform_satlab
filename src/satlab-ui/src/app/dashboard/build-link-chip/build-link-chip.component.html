@@ -1,0 +1,42 @@
+<ng-container *ngIf="resolution() as state">
+  <a
+    *ngIf="state.status === 'ready'"
+    [href]="state.href"
+    [title]="state.href"
+    target="_blank"
+    rel="noopener noreferrer"
+    class="luci-link inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg text-xs font-medium tabular-nums"
+    [attr.data-testid]="linkTestId"
+  >
+    <span class="min-w-0 truncate">{{ formatBuildLink(state.href) }}</span>
+    <mat-icon class="link-icon shrink-0" aria-hidden="true">open_in_new</mat-icon>
+  </a>
+
+  <span
+    *ngIf="state.status === 'resolving'"
+    class="link-status inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg text-xs font-medium"
+    [attr.aria-live]="announceUpdates ? 'polite' : null"
+    data-testid="labqual-link-resolving"
+  >
+    <mat-spinner diameter="14" class="shrink-0" aria-hidden="true"></mat-spinner>
+    <span class="status-text min-w-0">Waiting for LUCI build...</span>
+  </span>
+
+  <span
+    *ngIf="state.status === 'fallback'"
+    class="link-status inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg text-xs font-medium"
+    title="Unable to resolve build link right now. Open View jobs to check status."
+    [attr.aria-live]="announceUpdates ? 'polite' : null"
+    data-testid="labqual-link-fallback"
+  >
+    <span class="status-text min-w-0">Queued &mdash; check View jobs</span>
+  </span>
+
+  <span
+    *ngIf="state.status === 'unsafe'"
+    class="unsafe-link-text min-w-0 text-xs"
+    [attr.data-testid]="unsafeLinkTestId"
+  >
+    Blocked non-HTTPS link: {{ state.rawUrl }}
+  </span>
+</ng-container>

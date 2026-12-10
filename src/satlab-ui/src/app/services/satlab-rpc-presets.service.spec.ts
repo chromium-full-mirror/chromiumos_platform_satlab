@@ -20,6 +20,8 @@ import {
   LaunchPresetRequest,
   LaunchPresetResponse,
   PresetView,
+  TaskBuildLinkRequest,
+  TaskBuildLinkResponse,
 } from './satlabrpc_pb';
 
 type Metadata = {[key: string]: string};
@@ -43,6 +45,12 @@ interface PresetsClientSpy {
       metadata: Metadata
     ) => Promise<LaunchAssignmentPresetsResponse>
   >;
+  taskBuildLink: jasmine.Spy<
+    (
+      req: TaskBuildLinkRequest,
+      metadata: Metadata
+    ) => Promise<TaskBuildLinkResponse>
+  >;
 }
 
 const NOW_MS = 1_700_000_000_000;
@@ -61,6 +69,7 @@ describe('SatlabRpcService presets RPCs', () => {
       'getDevicePresets',
       'launchPreset',
       'launchAssignmentPresets',
+      'taskBuildLink',
     ]);
     (service as unknown as {client: unknown}).client = client;
   });
@@ -448,6 +457,66 @@ describe('SatlabRpcService presets RPCs', () => {
       await expectAsync(
         service.launchAssignmentPresets(minimal)
       ).toBeRejectedWithError('deadline exceeded');
+    });
+  });
+
+  describe('taskBuildLink', () => {
+    const taskUrl =
+      'https://chromeos-swarming.appspot.com/tasklist?f=scheduke-admin-task:dut-123';
+
+    it('sends empty metadata when timeoutMs is omitted and maps response', async () => {
+      client.taskBuildLink.and.resolveTo(
+        new TaskBuildLinkResponse()
+          .setBuildLink('https://ci.chromium.org/p/chromeos/builders/lq/b123')
+          .setIsReady(true)
+      );
+
+      const res = await service.taskBuildLink(taskUrl);
+
+      const [req, metadata] = client.taskBuildLink.calls.mostRecent().args;
+      expect(req.getTaskUrl()).toBe(taskUrl);
+      expect(metadata).toEqual({});
+      expect(res).toEqual({
+        buildLink: 'https://ci.chromium.org/p/chromeos/builders/lq/b123',
+        isReady: true,
+      });
+    });
+
+    it('attaches floored and 8-digit-capped deadline metadata when timeoutMs >= 1', async () => {
+      client.taskBuildLink.and.resolveTo(new TaskBuildLinkResponse());
+
+      await service.taskBuildLink(taskUrl, 15_000.9);
+      expect(client.taskBuildLink.calls.mostRecent().args[1]).toEqual({
+        deadline: String(NOW_MS + 15_000),
+      });
+
+      await service.taskBuildLink(taskUrl, 99_999_999);
+      expect(client.taskBuildLink.calls.mostRecent().args[1]).toEqual({
+        deadline: String(NOW_MS + 99_999_999),
+      });
+
+      await service.taskBuildLink(taskUrl, 100_000_000);
+      expect(client.taskBuildLink.calls.mostRecent().args[1]).toEqual({
+        deadline: String(NOW_MS + 99_999_999),
+      });
+    });
+
+    it('sends empty metadata when timeoutMs is sub-ms, zero, negative, or non-finite', async () => {
+      client.taskBuildLink.and.resolveTo(new TaskBuildLinkResponse());
+
+      for (const badTimeout of [
+        0.4,
+        0,
+        -500,
+        Number.NaN,
+        Infinity,
+        -Infinity,
+      ]) {
+        await service.taskBuildLink(taskUrl, badTimeout);
+        expect(client.taskBuildLink.calls.mostRecent().args[1])
+          .withContext(String(badTimeout))
+          .toEqual({});
+      }
     });
   });
 });

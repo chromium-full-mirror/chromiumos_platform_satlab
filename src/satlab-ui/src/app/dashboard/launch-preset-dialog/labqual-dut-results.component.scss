@@ -116,19 +116,3 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   height: 15px;
   line-height: 15px;
 }
-
-.luci-link {
-  padding: 4px 9px;
-  border: 1px solid #dadce0;
-  background: #fff;
-  color: #1a73e8;
-  text-decoration: none;
-  &:hover {
-    background: #f4f8fe;
-  }
-}
-
-.unsafe-link-text {
-  color: #b06000;
-  overflow-wrap: anywhere;
-}

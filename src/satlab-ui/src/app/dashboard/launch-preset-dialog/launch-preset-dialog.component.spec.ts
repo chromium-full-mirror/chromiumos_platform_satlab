@@ -9,7 +9,7 @@ import {
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
-import {of, Subject, throwError} from 'rxjs';
+import {Observable, of, Subject, throwError} from 'rxjs';
 import {IDut} from '../../models/dut';
 import {
   IAssignmentView,
@@ -17,9 +17,15 @@ import {
   ILaunchPresetResult,
   IPresetView,
   PresetTab,
+  toSafeHttpsUrl,
 } from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
+import {
+  IBuildLinkResolution,
+  SchedukeBuildLinkService,
+} from '../../services/scheduke-build-link.service';
+import {isSchedukeTaskURL} from '../../utils/scheduke_task_link';
 import {
   COPY_FEEDBACK_MS,
   ILaunchPresetDialogData,
@@ -100,6 +106,22 @@ function makeResult(
     buildLinks: [],
     cliPreview: 'satlab run -pool=pool-a',
     ...overrides,
+  };
+}
+
+function createHermeticResolver(): Pick<SchedukeBuildLinkService, 'resolve$'> {
+  return {
+    resolve$(url: string): Observable<IBuildLinkResolution> {
+      const rawUrl = url ?? '';
+      const safeUrl = toSafeHttpsUrl(rawUrl);
+      if (!safeUrl) {
+        return of({status: 'unsafe', rawUrl});
+      }
+      if (isSchedukeTaskURL(safeUrl)) {
+        return of({status: 'resolving'});
+      }
+      return of({status: 'ready', href: safeUrl});
+    },
   };
 }
 
@@ -193,6 +215,7 @@ describe('LaunchPresetDialogComponent', () => {
         {provide: MAT_DIALOG_DATA, useValue: fullData},
         {provide: PresetsDashboardService, useValue: dashboardSpy},
         {provide: PresetBuildSuggestionsService, useValue: suggestionsSpy},
+        {provide: SchedukeBuildLinkService, useValue: createHermeticResolver()},
         {provide: Clipboard, useValue: clipboardSpy},
         ...(options.withDialogRef === false
           ? []

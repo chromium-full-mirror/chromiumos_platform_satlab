@@ -1,0 +1,53 @@
+$font-family: Roboto, 'Helvetica Neue', sans-serif;
+
+:host {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  font-family: $font-family;
+}
+
+.link-icon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+  line-height: 14px;
+}
+
+:host a.luci-link {
+  box-sizing: border-box;
+  padding: 4px 9px;
+  border: 1px solid #dadce0;
+  background: #fff;
+  color: #1a73e8;
+  font-size: 12px;
+  line-height: 18px;
+  text-decoration: none;
+  &:hover {
+    background: #f4f8fe;
+    color: #1967d2;
+  }
+  &:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 2px;
+  }
+}
+
+.link-status {
+  box-sizing: border-box;
+  padding: 4px 9px;
+  border: 1px solid #e2e6ec;
+  background: #fff;
+  color: #5f6368;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.status-text,
+.unsafe-link-text {
+  overflow-wrap: anywhere;
+}
+
+.unsafe-link-text {
+  color: #b06000;
+}

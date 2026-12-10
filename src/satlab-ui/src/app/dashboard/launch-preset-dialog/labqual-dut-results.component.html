@@ -63,45 +63,32 @@
           </span>
         </div>
 
-        <div class="flex flex-wrap items-center justify-end gap-1.5">
-          <ng-container *ngIf="row.state === 'launched' && row.result as res">
-            <ng-container *ngFor="let link of res.buildLinks">
-              <a
-                *ngIf="safeLink(link) as safeHref; else unsafeLinkTpl"
-                [href]="safeHref"
-                [title]="safeHref"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="luci-link inline-flex max-w-full items-center gap-1.5 rounded-lg text-[13px] font-medium tabular-nums"
-                data-testid="labqual-build-link"
-              >
-                <span class="truncate">{{ formatBuildLink(safeHref) }}</span>
-                <mat-icon class="link-icon shrink-0">open_in_new</mat-icon>
-              </a>
-              <ng-template #unsafeLinkTpl>
-                <span class="unsafe-link-text text-xs" data-testid="labqual-unsafe-link">
-                  Blocked non-HTTPS link: {{ link }}
-                </span>
-              </ng-template>
-            </ng-container>
-          </ng-container>
+        <button
+          #retryBtn
+          *ngIf="row.state === 'failed'"
+          mat-stroked-button
+          type="button"
+          class="retry-btn shrink-0"
+          [disabled]="retryDisabled"
+          [attr.data-dut-hostname]="row.dutHostname"
+          [attr.aria-label]="'Retry ' + row.dutHostname"
+          (click)="retryDut.emit(row.dutHostname)"
+          data-testid="labqual-retry-btn"
+        >
+          <mat-icon class="link-icon">refresh</mat-icon>
+          <span>Retry</span>
+        </button>
+      </div>
 
-          <button
-            #retryBtn
-            *ngIf="row.state === 'failed'"
-            mat-stroked-button
-            type="button"
-            class="retry-btn"
-            [disabled]="retryDisabled"
-            [attr.data-dut-hostname]="row.dutHostname"
-            [attr.aria-label]="'Retry ' + row.dutHostname"
-            (click)="retryDut.emit(row.dutHostname)"
-            data-testid="labqual-retry-btn"
-          >
-            <mat-icon class="link-icon">refresh</mat-icon>
-            <span>Retry</span>
-          </button>
-        </div>
+      <div
+        *ngIf="row.state === 'launched' && row.result?.buildLinks?.length"
+        class="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 pl-[26px]"
+      >
+        <app-build-link-chip
+          *ngFor="let link of row.result!.buildLinks; trackBy: trackLink"
+          [url]="link"
+          [announceUpdates]="false"
+        />
       </div>
 
       <div
