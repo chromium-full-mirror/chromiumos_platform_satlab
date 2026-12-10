@@ -26,7 +26,6 @@ import {
   IAssignmentView,
   IPresetView,
 } from '../../models/presets';
-import {NotificationService} from '../../services/notification.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {
   AssignmentCardComponent,
@@ -38,6 +37,10 @@ import {
   ILaunchPresetDialogData,
   LaunchPresetDialogComponent,
 } from '../launch-preset-dialog/launch-preset-dialog.component';
+import {
+  IRunAllDialogData,
+  RunAllDialogComponent,
+} from '../run-all-dialog/run-all-dialog.component';
 
 interface StateTabDef {
   readonly state: AssignmentStateTab;
@@ -90,7 +93,6 @@ export class DashboardPageComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly dashboardService = inject(PresetsDashboardService);
   private readonly dialog = inject(MatDialog);
-  private readonly notification = inject(NotificationService);
   private readonly refreshRequests$ = new Subject<boolean>();
   private readonly dutsRefreshRequests$ = new Subject<void>();
   private activeRequestId = 0;
@@ -268,15 +270,19 @@ export class DashboardPageComponent implements OnInit {
     });
   }
 
-  protected onRunAll({assignment, presetIds}: IRunAssignmentEvent): void {
-    const count = presetIds?.length ?? 0;
-    const target =
-      count > 0
-        ? `${count} selected ${count === 1 ? 'preset' : 'presets'}`
-        : 'all eligible presets';
-    this.notification.info(
-      `Ready to run ${target} for "${assignment.displayName}".`
-    );
+  protected onRunAll(event: IRunAssignmentEvent): void {
+    const data: IRunAllDialogData = {
+      assignment: event.assignment,
+      ...(event.presetIds ? {selectedPresetIds: event.presetIds} : {}),
+      ...this.dutContextFor(event.assignment),
+    };
+    this.dialog.open(RunAllDialogComponent, {
+      width: '600px',
+      maxWidth: '95vw',
+      autoFocus: 'first-heading',
+      panelClass: 'dashboard-dialog',
+      data,
+    });
   }
 
   /**

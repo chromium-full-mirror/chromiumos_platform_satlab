@@ -1,0 +1,499 @@
+<h2 mat-dialog-title #dialogHeading tabindex="-1" class="dialog-title" data-testid="run-all-title">
+  {{ dialogTitle() }}
+</h2>
+
+<mat-dialog-content class="dialog-content">
+  <div
+    class="dialog-subtitle mb-4 flex flex-wrap items-center gap-1.5"
+    data-testid="run-all-subtitle"
+  >
+    <span class="font-medium text-[#3c4043]">{{
+      assignment.displayName
+    }}</span>
+    <span class="meta-sep" aria-hidden="true">&middot;</span>
+    <span>{{ deviceLabel }}</span>
+    <span class="meta-sep" aria-hidden="true">&middot;</span>
+    <span>Cycle {{ assignment.cycle }}</span>
+    <span class="meta-sep" aria-hidden="true">&middot;</span>
+    <span>{{ stateLabel }}</span>
+  </div>
+
+  <div
+    *ngIf="errorMessage()"
+    class="error-box mb-4 flex items-start gap-2 rounded-lg text-[13px]"
+    role="alert"
+    data-testid="run-all-error"
+  >
+    <mat-icon class="status-icon shrink-0">error_outline</mat-icon>
+    <span class="min-w-0">{{ errorMessage() }}</span>
+  </div>
+
+  <ng-container *ngIf="result() as res; else formTpl">
+    <div
+      class="summary-bar mb-5 flex flex-wrap items-center gap-5 rounded-lg px-4 py-2.5 text-[13px]"
+      data-testid="run-all-summary"
+    >
+      <span class="inline-flex items-center gap-1.5">
+        <span class="summary-dot dot-ok shrink-0" aria-hidden="true"></span>
+        <strong class="font-semibold tabular-nums">{{
+          res.results.length
+        }}</strong>
+        launched
+      </span>
+      <span class="inline-flex items-center gap-1.5">
+        <span
+          class="summary-dot shrink-0"
+          [class.dot-err]="res.errors.length > 0"
+          [class.dot-muted]="res.errors.length === 0"
+          aria-hidden="true"
+        ></span>
+        <strong class="font-semibold tabular-nums">{{
+          res.errors.length
+        }}</strong>
+        failed
+      </span>
+      <ng-container *ngIf="resultExcludedCounts() as excluded">
+        <span
+          *ngIf="excluded.notIncluded > 0"
+          class="inline-flex items-center gap-1.5"
+        >
+          <span class="summary-dot dot-muted shrink-0" aria-hidden="true"></span>
+          <strong class="font-semibold tabular-nums">
+            {{ excluded.notIncluded }}
+          </strong>
+          not included
+        </span>
+        <span
+          *ngIf="excluded.unsupported > 0"
+          class="inline-flex items-center gap-1.5"
+        >
+          <span class="summary-dot dot-muted shrink-0" aria-hidden="true"></span>
+          <strong class="font-semibold tabular-nums">
+            {{ excluded.unsupported }}
+          </strong>
+          unsupported
+        </span>
+      </ng-container>
+    </div>
+
+    <div
+      *ngIf="res.errors.length > 0"
+      class="error-box mb-5 rounded-lg text-[13px]"
+      data-testid="partial-errors"
+    >
+      <div class="mb-1 flex items-center gap-1.5 text-[13px] font-medium">
+        <mat-icon class="icon-16 shrink-0">error_outline</mat-icon>
+        <span>Launch failures</span>
+      </div>
+      <div class="flex min-w-0 flex-col gap-1 pl-[22px]">
+        <div *ngFor="let err of res.errors" class="min-w-0 leading-snug">
+          <ng-container *ngIf="formatFailureParts(err) as parts">
+            <span *ngIf="parts.presetName" class="font-medium">{{
+              parts.presetName
+            }}:</span>
+            {{ parts.beforeCode }}<code
+              *ngIf="parts.codeToken"
+              class="mono-token rounded px-1 py-0.5 text-xs"
+            >{{ parts.codeToken }}</code>{{ parts.afterCode }}
+          </ng-container>
+        </div>
+      </div>
+    </div>
+
+    <div *ngIf="res.results.length > 0" class="mb-5">
+      <div class="section-label mb-2 text-[13px] font-medium leading-[18px]">
+        Launched presets
+      </div>
+      <div class="border-t border-solid border-[#eceff3]" data-testid="launched-list">
+        <div
+          *ngFor="let item of res.results"
+          class="flex flex-wrap items-center justify-between gap-2 border-b border-solid border-[#eceff3] py-2.5 last:border-b-0"
+          data-testid="launched-preset-item"
+        >
+          <span class="result-title min-w-0 text-sm font-medium">
+            {{ presetDisplayName(item.presetId) }}
+          </span>
+          <div class="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
+            <ng-container *ngFor="let link of item.buildLinks">
+              <a
+                *ngIf="safeLink(link) as safeHref; else unsafeBulkLinkTpl"
+                [href]="safeHref"
+                [title]="safeHref"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="luci-link inline-flex max-w-full items-center gap-1.5 rounded-lg text-[13px] font-medium tabular-nums"
+                data-testid="bulk-build-link"
+              >
+                <span class="truncate">{{ formatBuildLink(safeHref) }}</span>
+                <mat-icon class="icon-15 shrink-0">open_in_new</mat-icon>
+              </a>
+              <ng-template #unsafeBulkLinkTpl>
+                <span class="unsafe-link-text text-xs text-[#b06000]">
+                  Blocked non-HTTPS link: {{ link }}
+                </span>
+              </ng-template>
+            </ng-container>
+          </div>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <ng-template #formTpl>
+    <div class="preflight-card mb-4 overflow-hidden rounded-lg">
+      <div class="px-4 py-3">
+        <div class="flex min-h-[36px] items-center gap-1">
+          <mat-checkbox
+            *ngIf="isChoosable"
+            class="list-checkbox shrink-0"
+            color="primary"
+            [checked]="allChosen()"
+            [indeterminate]="someChosen()"
+            [disabled]="isSubmitting()"
+            (change)="toggleAllChosen()"
+            aria-label="Select all presets to launch"
+            data-testid="toggle-all-presets-checkbox"
+          ></mat-checkbox>
+          <span
+            class="section-label text-[13px] font-medium"
+            data-testid="runnable-heading"
+          >
+            Presets to launch
+            <span class="section-hint font-normal tabular-nums"
+              >({{ runnableCountText() }})</span
+            >
+          </span>
+        </div>
+        <ul
+          class="m-0 flex list-none flex-col p-0"
+          [ngClass]="isChoosable ? 'gap-0' : 'mt-2 gap-1.5'"
+          data-testid="runnable-list"
+        >
+          <li
+            *ngFor="let preset of runnablePresets"
+            class="flex items-center gap-2 text-[13px]"
+            [ngClass]="{'min-h-[36px]': isChoosable}"
+            data-testid="runnable-item"
+          >
+            <mat-checkbox
+              *ngIf="isChoosable; else runnableIconTpl"
+              class="list-checkbox min-w-0 max-w-full"
+              color="primary"
+              [checked]="isChosen(preset)"
+              [disabled]="isSubmitting()"
+              (change)="toggleChosen(preset)"
+              data-testid="runnable-preset-checkbox"
+            >
+              <ng-container
+                *ngTemplateOutlet="runnableLabelTpl; context: {$implicit: preset}"
+              ></ng-container>
+            </mat-checkbox>
+            <ng-template #runnableIconTpl>
+              <mat-icon class="icon-16 muted-icon shrink-0"
+                >play_circle_outline</mat-icon
+              >
+              <ng-container
+                *ngTemplateOutlet="runnableLabelTpl; context: {$implicit: preset}"
+              ></ng-container>
+            </ng-template>
+          </li>
+        </ul>
+        <ng-template #runnableLabelTpl let-preset>
+          <span
+            class="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-2"
+            data-testid="runnable-label"
+          >
+            <span class="result-title min-w-0 font-medium">{{
+              preset.displayName
+            }}</span>
+            <span class="runnable-version shrink-0 text-xs font-normal tabular-nums"
+              >v{{ preset.presetVersion }}</span
+            >
+          </span>
+        </ng-template>
+        <div
+          *ngIf="chosenPresets().length > 4"
+          class="section-hint mt-2 text-xs"
+          data-testid="run-all-concurrency-hint"
+        >
+          Runs up to 4 at a time
+        </div>
+        <div
+          *ngIf="chosenPresets().length === 0"
+          class="section-hint mt-2 text-xs"
+          data-testid="run-all-none-chosen-hint"
+        >
+          Select at least 1 preset to launch.
+        </div>
+      </div>
+
+      <ng-container *ngIf="hasExcludedPresets">
+        <div
+          class="excluded-header flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5"
+          data-testid="excluded-summary"
+        >
+          <div
+            class="excluded-summary-text inline-flex items-center gap-1.5 text-[12.5px]"
+          >
+            <mat-icon class="icon-16 muted-icon shrink-0">info_outline</mat-icon>
+            <span>Not included:</span>
+            <strong class="excluded-counts font-medium tabular-nums">{{
+              excludedSummaryText
+            }}</strong>
+          </div>
+          <button
+            type="button"
+            class="link-btn excluded-toggle-btn inline-flex cursor-pointer items-center gap-0.5 text-xs font-medium"
+            [attr.aria-expanded]="showExcludedDetails()"
+            (click)="toggleExcludedDetails()"
+            data-testid="toggle-excluded-details-btn"
+          >
+            <span>{{
+              showExcludedDetails() ? 'Hide details' : 'Show details'
+            }}</span>
+            <mat-icon class="toggle-chevron">
+              {{ showExcludedDetails() ? 'expand_less' : 'expand_more' }}
+            </mat-icon>
+          </button>
+        </div>
+
+        <div
+          *ngIf="showExcludedDetails()"
+          class="excluded-details flex flex-col gap-3 bg-white px-4 py-2.5 pb-3"
+        >
+          <div
+            *ngIf="individualSkippedPresets.length > 0"
+            data-testid="skipped-list"
+          >
+            <div class="section-label mb-1.5 text-[13px] font-medium">
+              Run individually ({{ individualSkippedPresets.length }})
+            </div>
+            <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+              <li
+                *ngFor="let item of individualSkippedPresets"
+                class="flex min-w-0 flex-col"
+              >
+                <span class="result-title text-[13px] font-medium">{{
+                  item.preset.displayName
+                }}</span>
+                <span class="section-hint text-xs">{{ item.reason }}</span>
+              </li>
+            </ul>
+          </div>
+
+          <div
+            *ngIf="unsupportedPresets.length > 0"
+            data-testid="unsupported-list"
+          >
+            <div class="section-label mb-1.5 text-[13px] font-medium">
+              Unsupported ({{ unsupportedPresets.length }})
+            </div>
+            <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+              <li
+                *ngFor="let item of unsupportedPresets"
+                class="flex min-w-0 flex-col"
+              >
+                <span class="result-title text-[13px] font-medium">{{
+                  item.preset.displayName
+                }}</span>
+                <span class="section-hint text-xs">{{ item.reason }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </ng-container>
+    </div>
+
+    <form
+      id="run-all-form"
+      class="dialog-form flex flex-col gap-4 pt-1"
+      (ngSubmit)="submit()"
+    >
+      <div
+        *ngIf="dutsError; else runAllDutsLoadingTpl"
+        class="error-box flex items-start gap-2 rounded-lg text-[13px]"
+        role="alert"
+        data-testid="run-all-duts-error"
+      >
+        <mat-icon class="status-icon shrink-0">error_outline</mat-icon>
+        <span class="min-w-0">{{
+          dutsError +
+            (availablePools.length > 0
+              ? ' List may be outdated.'
+              : ' Enter the pool manually.')
+        }}</span>
+      </div>
+      <ng-template #runAllDutsLoadingTpl>
+        <div
+          *ngIf="dutsLoading && availablePools.length === 0"
+          class="section-hint text-xs"
+          data-testid="run-all-duts-loading"
+        >
+          Enrolled DUTs were still loading when this dialog opened. Reopen it
+          to pick a pool from the list, or enter it manually.
+        </div>
+      </ng-template>
+
+      <mat-form-field
+        *ngIf="availablePools.length > 0; else manualPoolTpl"
+        appearance="outline"
+        subscriptSizing="dynamic"
+        class="w-full"
+      >
+        <mat-label>Pool</mat-label>
+        <mat-select
+          name="pool"
+          [ngModel]="selectedPool()"
+          (ngModelChange)="selectedPool.set($event)"
+          required
+          panelClass="dashboard-select-panel"
+          data-testid="run-all-pool-select"
+        >
+          <mat-option *ngFor="let pool of availablePools" [value]="pool">
+            {{ poolOptionLabel(pool) }}
+          </mat-option>
+        </mat-select>
+        <mat-hint>Target pool with {{ deviceLabel }} DUTs</mat-hint>
+      </mat-form-field>
+
+      <ng-template #manualPoolTpl>
+        <mat-form-field
+          appearance="outline"
+          subscriptSizing="dynamic"
+          class="w-full"
+        >
+          <mat-label>Pool</mat-label>
+          <input
+            matInput
+            name="pool"
+            [ngModel]="selectedPool()"
+            (ngModelChange)="selectedPool.set($event)"
+            placeholder="Enter pool name"
+            required
+            data-testid="run-all-pool-input"
+          />
+          <mat-hint>{{
+            dutsError || dutsLoading
+              ? 'Pool list unavailable. Enter the pool name.'
+              : 'No enrolled pools detected for ' + deviceLabel
+          }}</mat-hint>
+        </mat-form-field>
+      </ng-template>
+
+      <mat-form-field
+        *ngIf="osBuildRequired(); else runAllSkipProvisionTpl"
+        appearance="outline"
+        subscriptSizing="dynamic"
+        class="w-full"
+      >
+        <mat-label>OS build</mat-label>
+        <input
+          #osBuildInput
+          matInput
+          name="osBuild"
+          [ngModel]="osBuild()"
+          (ngModelChange)="osBuild.set($event)"
+          required
+          placeholder="e.g. 15200215"
+          data-testid="run-all-os-build-input"
+        />
+        <mat-hint
+          *ngIf="isOsBuildOverridden(); else defaultRunAllOsBuildHintTpl"
+          class="override-hint inline-flex items-center gap-1 tabular-nums"
+          data-testid="run-all-os-build-override-cue"
+        >
+          <mat-icon class="icon-15 shrink-0 text-[#e37400]"
+            >warning_amber</mat-icon
+          >
+          <span>
+            Overrides cycle build <strong>{{ assignment.osBuild }}</strong>
+          </span>
+          <button
+            type="button"
+            class="link-btn ml-0.5 cursor-pointer text-xs font-medium"
+            (click)="resetOsBuild()"
+            data-testid="run-all-os-build-reset-btn"
+          >
+            Reset
+          </button>
+        </mat-hint>
+        <ng-template #defaultRunAllOsBuildHintTpl>
+          <mat-hint>{{
+            assignment.osBuild
+              ? 'Pre-filled from cycle ' +
+                assignment.cycle +
+                '. Edit to override.'
+              : 'Required. Enter the Android Desktop OS build ID.'
+          }}</mat-hint>
+        </ng-template>
+      </mat-form-field>
+
+      <ng-template #runAllSkipProvisionTpl>
+        <div
+          *ngIf="chosenPresets().length > 0"
+          class="section-hint text-xs"
+          data-testid="run-all-skip-provision-note"
+        >
+          Skips OS provisioning: none of these presets install an OS build.
+        </div>
+      </ng-template>
+
+      <div
+        *ngIf="requiresSupplementalConfirm()"
+        class="warning-box rounded-lg text-[13px]"
+        data-testid="run-all-supplemental-box"
+      >
+        <mat-checkbox
+          [checked]="confirmSupplemental()"
+          [disabled]="isSubmitting()"
+          (change)="confirmSupplemental.set($event.checked)"
+          data-testid="run-all-supplemental-checkbox"
+        >
+          <span class="text-[13px] font-medium text-[#5c3d00]">
+            This checklist is completed. Confirm launching supplemental runs
+            (will not replace completed results).
+          </span>
+        </mat-checkbox>
+      </div>
+    </form>
+  </ng-template>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end" class="dialog-actions">
+  <button
+    mat-button
+    type="button"
+    class="cancel-btn"
+    mat-dialog-close
+    [disabled]="isSubmitting()"
+  >
+    {{ result() ? 'Close' : 'Cancel' }}
+  </button>
+
+  <a
+    *ngIf="result()"
+    mat-stroked-button
+    routerLink="/view_jobs"
+    mat-dialog-close
+    class="view-jobs-btn"
+    data-testid="result-view-jobs-link"
+  >
+    View jobs
+    <mat-icon iconPositionEnd class="icon-15">arrow_forward</mat-icon>
+  </a>
+
+  <button
+    *ngIf="!result()"
+    mat-flat-button
+    type="submit"
+    form="run-all-form"
+    class="primary-btn"
+    [disabled]="!canSubmit()"
+    data-testid="submit-run-all-btn"
+  >
+    <span class="inline-flex items-center gap-2">
+      <mat-spinner *ngIf="isSubmitting()" diameter="16"></mat-spinner>
+      <span>{{ isSubmitting() ? 'Launching...' : launchButtonLabel() }}</span>
+    </span>
+  </button>
+</mat-dialog-actions>

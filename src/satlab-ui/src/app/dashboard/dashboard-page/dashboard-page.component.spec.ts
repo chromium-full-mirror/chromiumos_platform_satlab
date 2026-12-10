@@ -8,9 +8,9 @@ import {
   IDevicePresetsResponse,
   IPresetView,
 } from '../../models/presets';
-import {NotificationService} from '../../services/notification.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {LaunchPresetDialogComponent} from '../launch-preset-dialog/launch-preset-dialog.component';
+import {RunAllDialogComponent} from '../run-all-dialog/run-all-dialog.component';
 import {DashboardPageComponent} from './dashboard-page.component';
 
 function makeDut(hostname: string, status = 'READY'): IDut {
@@ -90,7 +90,6 @@ describe('DashboardPageComponent', () => {
   let fixture: ComponentFixture<DashboardPageComponent>;
   let dashboardSpy: jasmine.SpyObj<PresetsDashboardService>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
-  let notificationSpy: jasmine.SpyObj<NotificationService>;
 
   function page(): DashboardPageInternals {
     return fixture.componentInstance as unknown as DashboardPageInternals;
@@ -164,17 +163,12 @@ describe('DashboardPageComponent', () => {
     dashboardSpy.getDutsForDevice.and.returnValue([]);
 
     dialogSpy = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
-    notificationSpy = jasmine.createSpyObj<NotificationService>(
-      'NotificationService',
-      ['info', 'error']
-    );
 
     await TestBed.configureTestingModule({
       imports: [DashboardPageComponent, NoopAnimationsModule],
       providers: [
         {provide: PresetsDashboardService, useValue: dashboardSpy},
         {provide: MatDialog, useValue: dialogSpy},
-        {provide: NotificationService, useValue: notificationSpy},
       ],
     })
       .overrideComponent(DashboardPageComponent, {
@@ -249,8 +243,13 @@ describe('DashboardPageComponent', () => {
     expect(dashboardSpy.listEnrolledDuts).toHaveBeenCalledTimes(2);
   });
 
-  it('opens LaunchPresetDialog when Run button is clicked', () => {
-    const assignment = makeAssignment();
+  it('opens LaunchPresetDialog and RunAllDialog when buttons are clicked', () => {
+    const assignment = makeAssignment({
+      presets: [
+        makePreset(),
+        makePreset({presetId: 'p-b', displayName: 'GTS'}),
+      ],
+    });
     dashboardSpy.getDevicePresets.and.returnValue(
       of({assignments: [assignment], lastUpdatedTime: null, stale: false})
     );
@@ -266,6 +265,19 @@ describe('DashboardPageComponent', () => {
           assignment,
           preset: assignment.presets[0],
           availablePools: ['pool-1'],
+        }),
+      })
+    );
+
+    byTestId<HTMLButtonElement>('run-all-btn')?.click();
+    expect(dialogSpy.open).toHaveBeenCalledWith(
+      RunAllDialogComponent,
+      jasmine.objectContaining({
+        panelClass: 'dashboard-dialog',
+        data: jasmine.objectContaining({
+          assignment,
+          availablePools: ['pool-1'],
+          availableDuts: [],
         }),
       })
     );
@@ -1050,47 +1062,138 @@ describe('DashboardPageComponent', () => {
     ]);
   });
 
-  it('notifies with the checklist name and selection size when the bulk CTA is clicked', () => {
+  it('passes DUT loading and error context to RunAllDialog', () => {
+    const duts$ = new Subject<IDut[]>();
+    const assignment = makeAssignment({
+      presets: [
+        makePreset(),
+        makePreset({presetId: 'p-b', displayName: 'GTS'}),
+      ],
+    });
+    const dut = makeDut('dut-1');
+    const retry$ = new Subject<IDut[]>();
+    dashboardSpy.listEnrolledDuts.and.returnValues(
+      duts$.asObservable(),
+      retry$.asObservable()
+    );
+    dashboardSpy.getDutsForDevice.and.returnValue([dut]);
     dashboardSpy.getDevicePresets.and.returnValue(
-      of(
-        presetsResponse([
-          makeAssignment({
-            presets: [
-              makePreset({presetId: 'p-a'}),
-              makePreset({presetId: 'p-b', displayName: 'GTS'}),
-              makePreset({presetId: 'p-c', displayName: 'VTS'}),
-            ],
-          }),
-        ])
-      )
-    );
-    createPage();
-    const uncheck = (index: number) => {
-      fixture.nativeElement
-        .querySelectorAll('[data-testid="preset-select-checkbox"] input')
-        [index].click();
-      fixture.detectChanges();
-    };
-
-    expect(byTestId('run-all-btn')?.textContent).toContain('Run 3 presets');
-    byTestId<HTMLButtonElement>('run-all-btn')?.click();
-    expect(notificationSpy.info).toHaveBeenCalledOnceWith(
-      'Ready to run all eligible presets for "DVT Checklist".'
+      of({assignments: [assignment], lastUpdatedTime: null, stale: false})
     );
 
-    uncheck(0);
-    expect(byTestId('run-all-btn')?.textContent).toContain('Run 2 presets');
-    byTestId<HTMLButtonElement>('run-all-btn')?.click();
-    expect(notificationSpy.info.calls.mostRecent().args).toEqual([
-      'Ready to run 2 selected presets for "DVT Checklist".',
+    fixture = TestBed.createComponent(DashboardPageComponent);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const clickRunAll = () =>
+      el
+        .querySelector<HTMLButtonElement>('[data-testid="run-all-btn"]')
+        ?.click();
+
+    clickRunAll();
+    expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+      RunAllDialogComponent,
+      jasmine.objectContaining({
+        data: {
+          assignment,
+          availablePools: ['pool-1'],
+          availableDuts: [dut],
+          dutsLoading: true,
+          dutsError: null,
+        },
+      })
+    );
+
+    duts$.error({code: 4});
+    fixture.detectChanges();
+    clickRunAll();
+    expect(dialogSpy.open.calls.mostRecent().args).toEqual([
+      RunAllDialogComponent,
+      jasmine.objectContaining({
+        data: jasmine.objectContaining({
+          assignment,
+          dutsLoading: false,
+          dutsError: "Couldn't load enrolled DUTs: request timed out.",
+        }),
+      }),
     ]);
 
-    uncheck(1);
-    expect(byTestId('run-all-btn')?.textContent).toContain('Run 1 preset');
-    byTestId<HTMLButtonElement>('run-all-btn')?.click();
-    expect(notificationSpy.info.calls.mostRecent().args).toEqual([
-      'Ready to run 1 selected preset for "DVT Checklist".',
+    el
+      .querySelector<HTMLButtonElement>('[data-testid="duts-retry-btn"]')
+      ?.click();
+    fixture.detectChanges();
+    clickRunAll();
+    // While the retry is pending the previous error is still reported.
+    expect(dialogSpy.open.calls.mostRecent().args).toEqual([
+      RunAllDialogComponent,
+      jasmine.objectContaining({
+        data: jasmine.objectContaining({
+          dutsLoading: true,
+          dutsError: "Couldn't load enrolled DUTs: request timed out.",
+        }),
+      }),
     ]);
-    expect(notificationSpy.info).toHaveBeenCalledTimes(3);
+
+    retry$.next([dut]);
+    retry$.complete();
+    fixture.detectChanges();
+    clickRunAll();
+    expect(dashboardSpy.getPoolsForDevice).toHaveBeenCalledWith(
+      [dut],
+      'brya',
+      'vell'
+    );
+    expect(dialogSpy.open.calls.mostRecent().args).toEqual([
+      RunAllDialogComponent,
+      jasmine.objectContaining({
+        data: jasmine.objectContaining({
+          availablePools: ['pool-1'],
+          availableDuts: [dut],
+          dutsLoading: false,
+          dutsError: null,
+        }),
+      }),
+    ]);
+  });
+
+  it('forwards checklist-selected preset IDs to RunAllDialog only for an explicit selection', () => {
+    const assignment = makeAssignment({
+      presets: [
+        makePreset({presetId: 'p-a'}),
+        makePreset({presetId: 'p-b', displayName: 'GTS'}),
+        makePreset({presetId: 'p-c', displayName: 'VTS'}),
+      ],
+    });
+    dashboardSpy.getDevicePresets.and.returnValue(
+      of({assignments: [assignment], lastUpdatedTime: null, stale: false})
+    );
+    fixture = TestBed.createComponent(DashboardPageComponent);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const runAllBtn = () =>
+      el.querySelector<HTMLButtonElement>('[data-testid="run-all-btn"]');
+
+    runAllBtn()?.click();
+    const allData = dialogSpy.open.calls.mostRecent().args[1]?.data as object;
+    expect(allData).toEqual(jasmine.objectContaining({assignment}));
+    expect('selectedPresetIds' in allData).toBeFalse();
+
+    // Every bulk-eligible preset starts checked; unchecking GTS leaves 2.
+    el.querySelectorAll<HTMLInputElement>(
+      '[data-testid="preset-select-checkbox"] input[type="checkbox"]'
+    )[1].click();
+    fixture.detectChanges();
+    expect(runAllBtn()?.textContent).toContain('Run 2 presets');
+    runAllBtn()?.click();
+
+    expect(dialogSpy.open.calls.mostRecent().args).toEqual([
+      RunAllDialogComponent,
+      jasmine.objectContaining({
+        data: jasmine.objectContaining({
+          assignment,
+          selectedPresetIds: ['p-a', 'p-c'],
+          availablePools: ['pool-1'],
+        }),
+      }),
+    ]);
   });
 });

@@ -1,0 +1,132 @@
+// Shared dialog surface, header, form, callout, and action styles live under
+// `.dashboard-dialog` in src/styles.scss.
+$font-family: Roboto, 'Helvetica Neue', sans-serif;
+
+:host {
+  display: block;
+  font-family: $font-family;
+
+  ::ng-deep .list-checkbox .mdc-form-field,
+  ::ng-deep .list-checkbox .mdc-label {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+// 40px state layer; the 18px box aligns with the card's 16px inset.
+.list-checkbox {
+  --mat-checkbox-selected-icon-color: #1a73e8;
+  --mat-checkbox-selected-hover-icon-color: #1765cc;
+  --mat-checkbox-selected-focus-icon-color: #1a73e8;
+  --mat-checkbox-selected-pressed-icon-color: #1765cc;
+  --mat-checkbox-selected-checkmark-color: #fff;
+  --mat-checkbox-state-layer-size: 40px;
+  --mat-checkbox-label-text-color: #202124;
+  --mat-checkbox-label-text-font: #{$font-family};
+  --mat-checkbox-label-text-size: 13px;
+  --mat-checkbox-label-text-line-height: 20px;
+  --mat-checkbox-label-text-weight: 500;
+  margin: -2px 0 -2px -11px;
+  max-width: 100%;
+}
+
+.dialog-content {
+  max-height: 76vh;
+}
+
+.section-label,
+.section-hint,
+.muted-icon,
+.excluded-summary-text {
+  color: #5f6368;
+}
+.section-hint {
+  overflow-wrap: anywhere;
+}
+.result-title {
+  color: #202124;
+  overflow-wrap: anywhere;
+}
+.runnable-version {
+  color: #5f6368;
+}
+.excluded-counts {
+  color: #3c4043;
+}
+
+.preflight-card,
+.summary-bar {
+  border: 1px solid #e2e6ec;
+  background: #f6f8fa;
+  color: #3c4043;
+}
+
+.excluded-header {
+  border-top: 1px solid #e4e8ee;
+}
+
+.excluded-details {
+  border-top: 1px solid #edf0f4;
+}
+
+.link-btn {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  font-family: $font-family;
+  color: #1a73e8;
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.excluded-toggle-btn {
+  padding: 2px 0 2px 6px;
+}
+
+.toggle-chevron {
+  font-size: 17px;
+  width: 17px;
+  height: 17px;
+  line-height: 17px;
+  margin-right: -4px;
+}
+
+.icon-16 {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+}
+
+.icon-15 {
+  font-size: 15px;
+  width: 15px;
+  height: 15px;
+  line-height: 15px;
+}
+
+.summary-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.dot-ok {
+  background: #1e8e3e;
+}
+.dot-err {
+  background: #d93025;
+}
+.dot-muted {
+  background: #9aa0a6;
+}
+
+.mono-token {
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: rgba(165, 14, 14, 0.08);
+  overflow-wrap: anywhere;
+}
+
+.unsafe-link-text {
+  overflow-wrap: anywhere;
+}
