@@ -1,4 +1,5 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatDialog} from '@angular/material/dialog';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {of, Subject, throwError} from 'rxjs';
 import {IDut} from '../../models/dut';
@@ -9,6 +10,7 @@ import {
 } from '../../models/presets';
 import {NotificationService} from '../../services/notification.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
+import {LaunchPresetDialogComponent} from '../launch-preset-dialog/launch-preset-dialog.component';
 import {DashboardPageComponent} from './dashboard-page.component';
 
 function makeDut(hostname: string, status = 'READY'): IDut {
@@ -87,6 +89,7 @@ describe('DashboardPageComponent', () => {
 
   let fixture: ComponentFixture<DashboardPageComponent>;
   let dashboardSpy: jasmine.SpyObj<PresetsDashboardService>;
+  let dialogSpy: jasmine.SpyObj<MatDialog>;
   let notificationSpy: jasmine.SpyObj<NotificationService>;
 
   function page(): DashboardPageInternals {
@@ -149,10 +152,18 @@ describe('DashboardPageComponent', () => {
   beforeEach(async () => {
     dashboardSpy = jasmine.createSpyObj<PresetsDashboardService>(
       'PresetsDashboardService',
-      ['getDevicePresets', 'listEnrolledDuts']
+      [
+        'getDevicePresets',
+        'listEnrolledDuts',
+        'getPoolsForDevice',
+        'getDutsForDevice',
+      ]
     );
     dashboardSpy.listEnrolledDuts.and.returnValue(of([]));
+    dashboardSpy.getPoolsForDevice.and.returnValue(['pool-1']);
+    dashboardSpy.getDutsForDevice.and.returnValue([]);
 
+    dialogSpy = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
     notificationSpy = jasmine.createSpyObj<NotificationService>(
       'NotificationService',
       ['info', 'error']
@@ -162,9 +173,16 @@ describe('DashboardPageComponent', () => {
       imports: [DashboardPageComponent, NoopAnimationsModule],
       providers: [
         {provide: PresetsDashboardService, useValue: dashboardSpy},
+        {provide: MatDialog, useValue: dialogSpy},
         {provide: NotificationService, useValue: notificationSpy},
       ],
-    }).compileComponents();
+    })
+      .overrideComponent(DashboardPageComponent, {
+        set: {
+          providers: [{provide: MatDialog, useValue: dialogSpy}],
+        },
+      })
+      .compileComponents();
   });
 
   it('loads assignments and passes live DUT readiness', () => {
@@ -229,6 +247,28 @@ describe('DashboardPageComponent', () => {
     byTestId<HTMLButtonElement>('refresh-btn')?.click();
     expect(dashboardSpy.getDevicePresets).toHaveBeenCalledWith(true);
     expect(dashboardSpy.listEnrolledDuts).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens LaunchPresetDialog when Run button is clicked', () => {
+    const assignment = makeAssignment();
+    dashboardSpy.getDevicePresets.and.returnValue(
+      of({assignments: [assignment], lastUpdatedTime: null, stale: false})
+    );
+
+    createPage();
+
+    byTestId<HTMLButtonElement>('run-preset-btn')?.click();
+    expect(dialogSpy.open).toHaveBeenCalledWith(
+      LaunchPresetDialogComponent,
+      jasmine.objectContaining({
+        panelClass: 'dashboard-dialog',
+        data: jasmine.objectContaining({
+          assignment,
+          preset: assignment.presets[0],
+          availablePools: ['pool-1'],
+        }),
+      })
+    );
   });
 
   it('shows loading spinner while initial fetch is pending', () => {
@@ -954,6 +994,62 @@ describe('DashboardPageComponent', () => {
     expect(byTestId('last-updated')).not.toBeNull();
   });
 
+  it('passes DUT loading and error context to LaunchPresetDialog', () => {
+    const duts$ = new Subject<IDut[]>();
+    const assignment = makeAssignment();
+    const dut = makeDut('dut-1');
+    dashboardSpy.listEnrolledDuts.and.returnValue(duts$.asObservable());
+    dashboardSpy.getDutsForDevice.and.returnValue([dut]);
+    dashboardSpy.getDevicePresets.and.returnValue(
+      of({assignments: [assignment], lastUpdatedTime: null, stale: false})
+    );
+
+    fixture = TestBed.createComponent(DashboardPageComponent);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const clickRunPreset = () =>
+      el
+        .querySelector<HTMLButtonElement>('[data-testid="run-preset-btn"]')
+        ?.click();
+
+    clickRunPreset();
+    expect(dialogSpy.open).toHaveBeenCalledOnceWith(
+      LaunchPresetDialogComponent,
+      jasmine.objectContaining({
+        data: {
+          assignment,
+          preset: assignment.presets[0],
+          availablePools: ['pool-1'],
+          availableDuts: [dut],
+          dutsLoading: true,
+          dutsError: null,
+        },
+      })
+    );
+    expect(dashboardSpy.getPoolsForDevice).toHaveBeenCalledWith(
+      [],
+      'brya',
+      'vell'
+    );
+
+    duts$.error(new Error('boom'));
+    fixture.detectChanges();
+    clickRunPreset();
+
+    expect(dialogSpy.open).toHaveBeenCalledTimes(2);
+    expect(dialogSpy.open.calls.mostRecent().args).toEqual([
+      LaunchPresetDialogComponent,
+      jasmine.objectContaining({
+        data: jasmine.objectContaining({
+          availablePools: ['pool-1'],
+          availableDuts: [dut],
+          dutsLoading: false,
+          dutsError: "Couldn't load enrolled DUTs: boom.",
+        }),
+      }),
+    ]);
+  });
+
   it('notifies with the checklist name and selection size when the bulk CTA is clicked', () => {
     dashboardSpy.getDevicePresets.and.returnValue(
       of(
@@ -996,17 +1092,5 @@ describe('DashboardPageComponent', () => {
       'Ready to run 1 selected preset for "DVT Checklist".',
     ]);
     expect(notificationSpy.info).toHaveBeenCalledTimes(3);
-  });
-
-  it('acknowledges a preset Run action with the preset and device', () => {
-    dashboardSpy.getDevicePresets.and.returnValue(
-      of(presetsResponse([makeAssignment()]))
-    );
-    createPage();
-
-    byTestId<HTMLButtonElement>('run-preset-btn')?.click();
-    expect(notificationSpy.info).toHaveBeenCalledOnceWith(
-      `Ready to run "${makePreset().displayName}" for brya / vell.`
-    );
   });
 });

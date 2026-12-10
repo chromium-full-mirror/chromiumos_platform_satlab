@@ -1,0 +1,396 @@
+import {CommonModule} from '@angular/common';
+import {Clipboard} from '@angular/cdk/clipboard';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  OnDestroy,
+  signal,
+  ViewChild,
+} from '@angular/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
+import {FormsModule} from '@angular/forms';
+import {MatButtonModule} from '@angular/material/button';
+import {MatCheckboxModule} from '@angular/material/checkbox';
+import {
+  MAT_DIALOG_DATA,
+  MatDialogModule,
+  MatDialogRef,
+} from '@angular/material/dialog';
+import {MatFormFieldModule} from '@angular/material/form-field';
+import {MatIconModule} from '@angular/material/icon';
+import {MatInputModule} from '@angular/material/input';
+import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
+import {MatSelectModule} from '@angular/material/select';
+import {RouterModule} from '@angular/router';
+import {finalize, Observable} from 'rxjs';
+import {
+  formatDeviceKey,
+  IDutLaunchProgress,
+  ILaunchPresetParams,
+  ILaunchPresetResult,
+  toSafeHttpsUrl,
+} from '../../models/presets';
+import {PresetsDashboardService} from '../../services/presets-dashboard.service';
+import * as dialogHelpers from '../dialog-helpers';
+import {ILaunchPresetDialogData} from '../dialog-helpers';
+import {LabqualDutResultsComponent} from './labqual-dut-results.component';
+import * as labqualHelpers from './labqual-helpers';
+
+/** How long the "Copied" confirmation stays visible. */
+export const COPY_FEEDBACK_MS = 2500;
+
+export {ILaunchPresetDialogData};
+
+@Component({
+  selector: 'app-launch-preset-dialog',
+  standalone: true,
+  imports: [
+    CommonModule,
+    FormsModule,
+    LabqualDutResultsComponent,
+    MatButtonModule,
+    MatCheckboxModule,
+    MatDialogModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatProgressSpinnerModule,
+    MatSelectModule,
+    RouterModule,
+  ],
+  templateUrl: './launch-preset-dialog.component.html',
+  styleUrls: ['./launch-preset-dialog.component.scss'],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class LaunchPresetDialogComponent implements OnDestroy {
+  @ViewChild('dialogHeading') private dialogTitleEl?: ElementRef<HTMLElement>;
+  @ViewChild('osBuildInput')
+  private osBuildInputEl?: ElementRef<HTMLInputElement>;
+  @ViewChild(LabqualDutResultsComponent)
+  private dutResultsComp?: LabqualDutResultsComponent;
+
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly dashboardService = inject(PresetsDashboardService);
+  private readonly clipboard = inject(Clipboard);
+  private readonly dialogRef = inject(
+    MatDialogRef<LaunchPresetDialogComponent>,
+    {optional: true}
+  );
+  private readonly data = inject<ILaunchPresetDialogData>(MAT_DIALOG_DATA);
+  private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
+
+  protected readonly assignment = this.data.assignment;
+  protected readonly preset = this.data.preset;
+  protected readonly availablePools = this.data.availablePools;
+  protected readonly availableDuts = dialogHelpers.sortDutsReadyFirst(
+    this.data.availableDuts
+  );
+  protected readonly dutsLoading = Boolean(this.data.dutsLoading);
+  protected readonly dutsError = this.data.dutsError || null;
+
+  protected readonly deviceLabel = formatDeviceKey(
+    this.assignment.board,
+    this.assignment.model
+  );
+  protected readonly tabLabel = dialogHelpers.formatPresetTabLabel(
+    this.preset.tab
+  );
+  private readonly initialSelections = dialogHelpers.resolveInitialSelections(
+    this.data,
+    this.availableDuts
+  );
+
+  protected readonly selectedPool = signal(this.initialSelections.pool);
+  protected readonly selectedDut = signal(this.initialSelections.dut);
+  protected readonly selectedDuts = signal<string[]>(
+    this.initialSelections.duts
+  );
+  protected readonly manualLabqualDuts = signal('');
+  protected readonly osBuild = signal(this.initialSelections.osBuild);
+  protected readonly testBuild = signal('');
+  protected readonly confirmSupplemental = signal(false);
+  protected readonly requiresSupplementalConfirm = signal(
+    this.assignment.state === 'COMPLETED'
+  );
+  protected readonly isSubmitting = signal(false);
+  protected readonly errorMessage = signal('');
+  protected readonly result = signal<ILaunchPresetResult | null>(null);
+  protected readonly labqualRows = signal<readonly IDutLaunchProgress[]>([]);
+  protected readonly copiedCli = signal(false);
+  protected readonly copyFailed = signal(false);
+
+  protected readonly isLabqual = this.preset.tab === 'LABQUAL';
+  protected readonly isSingleDut = !this.isLabqual && this.preset.singleDut;
+  protected readonly needsPool = !this.isLabqual;
+  protected readonly showOsBuildInput =
+    this.isLabqual || this.preset.requiresOsBuild;
+  protected readonly osBuildRequired =
+    !this.isLabqual && this.preset.requiresOsBuild;
+  protected readonly showTestBuildInput =
+    this.preset.testBuild === 'REQUIRED' ||
+    this.preset.testBuild === 'OPTIONAL';
+  protected readonly testBuildRequired = this.preset.testBuild === 'REQUIRED';
+  protected readonly dutOptionLabel = dialogHelpers.formatDutOptionLabel;
+  protected readonly safeLink = toSafeHttpsUrl;
+  protected readonly formatBuildLink = dialogHelpers.formatLuciBuildLabel;
+  protected readonly cliPreviewTokens = dialogHelpers.cliPreviewTokens;
+  protected readonly formatDutsError = dialogHelpers.formatDutsErrorWarning;
+
+  protected readonly poolOptions = computed(() =>
+    this.isSingleDut
+      ? dialogHelpers.getDutPools(
+          this.availableDuts.find(d => d.hostname === this.selectedDut().trim())
+        )
+      : this.availablePools
+  );
+
+  protected readonly isOsBuildOverridden = computed(
+    () =>
+      this.showOsBuildInput &&
+      dialogHelpers.isOsBuildOverride(this.osBuild(), this.assignment.osBuild)
+  );
+  protected readonly showResults = computed(
+    () => this.result() !== null || this.labqualRows().length > 0
+  );
+  protected readonly labqualLaunchedCount = computed(
+    () => this.labqualRows().filter(r => r.state === 'launched').length
+  );
+  protected readonly canResumeLabqual = computed(
+    () =>
+      !this.isSubmitting() &&
+      labqualHelpers.hasPendingLabqualRow(this.labqualRows())
+  );
+  protected readonly retryDisabled = computed(() =>
+    labqualHelpers.isLabqualRetryDisabled(
+      this.isSubmitting(),
+      this.labqualRows(),
+      this.requiresSupplementalConfirm(),
+      this.confirmSupplemental()
+    )
+  );
+  protected readonly dialogTitle = computed(() =>
+    labqualHelpers.computeLaunchDialogTitle(
+      this.preset.displayName,
+      this.result(),
+      this.labqualRows(),
+      this.isSubmitting()
+    )
+  );
+  protected readonly canSubmit = computed(() => {
+    const rows = this.labqualRows();
+    if (
+      this.isSubmitting() ||
+      this.result() !== null ||
+      (rows.length > 0 && !labqualHelpers.hasPendingLabqualRow(rows)) ||
+      (this.requiresSupplementalConfirm() && !this.confirmSupplemental())
+    ) {
+      return false;
+    }
+    return (
+      (!this.isLabqual || this.selectedDuts().length > 0) &&
+      (!this.isSingleDut || Boolean(this.selectedDut().trim())) &&
+      (!this.needsPool || Boolean(this.selectedPool().trim())) &&
+      (!this.osBuildRequired || Boolean(this.osBuild().trim())) &&
+      (!this.testBuildRequired || Boolean(this.testBuild().trim()))
+    );
+  });
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    clearTimeout(this.copyResetTimer ?? undefined);
+    this.copyResetTimer = null;
+  }
+
+  protected readonly poolOptionLabel = (pool: string): string =>
+    dialogHelpers.formatPoolOptionLabel(pool, this.availableDuts);
+
+  protected resetOsBuild(): void {
+    this.osBuild.set((this.assignment.osBuild ?? '').trim());
+    this.osBuildInputEl?.nativeElement.focus();
+  }
+
+  protected onSingleDutChange(hostname: string): void {
+    this.selectedDut.set(hostname);
+    if (this.availableDuts.length > 0) {
+      this.selectedPool.set(
+        dialogHelpers.resolveSingleDutPool(
+          this.poolOptions(),
+          this.selectedPool()
+        )
+      );
+    }
+  }
+
+  protected onManualLabqualDutsChange(value: string): void {
+    this.manualLabqualDuts.set(value);
+    this.selectedDuts.set(labqualHelpers.parseHostnames(value));
+  }
+
+  protected submit(): void {
+    if (!this.canSubmit()) {
+      return;
+    }
+    if (this.isLabqual) {
+      const prior = this.labqualRows();
+      this.runLaunchCall(
+        this.dashboardService.launchPresetSequentially(
+          this.buildLaunchParams(),
+          labqualHelpers.selectLabqualTargets(prior, this.selectedDuts())
+        )
+      ).subscribe({
+        next: batch =>
+          this.applyLabqualTransition(
+            labqualHelpers.resolveLabqualBatchUpdate(
+              prior,
+              batch,
+              this.requiresSupplementalConfirm()
+            )
+          ),
+        complete: () => this.scheduleFocus(),
+      });
+      return;
+    }
+    this.runLaunchCall(
+      this.dashboardService.launchPreset(this.buildLaunchParams())
+    ).subscribe({
+      next: res => {
+        this.result.set(res);
+        this.scheduleFocus();
+      },
+      error: err => this.handleSingleError(err),
+    });
+  }
+
+  protected retryLabqualDut(dutHostname: string): void {
+    if (this.retryDisabled()) {
+      return;
+    }
+    this.labqualRows.update(rows =>
+      labqualHelpers.patchDutRow(rows, {dutHostname, state: 'launching'})
+    );
+    this.runLaunchCall(
+      this.dashboardService.launchPreset(this.buildLaunchParams(dutHostname))
+    ).subscribe({
+      next: res => {
+        this.labqualRows.update(rows =>
+          labqualHelpers.markDutLaunched(rows, dutHostname, res)
+        );
+        this.scheduleFocus();
+      },
+      error: err =>
+        this.applyLabqualTransition(
+          labqualHelpers.resolveLabqualRetryFailure(
+            this.labqualRows(),
+            dutHostname,
+            err,
+            this.requiresSupplementalConfirm()
+          ),
+          dutHostname
+        ),
+    });
+  }
+
+  protected copyCliPreview(): void {
+    const preview = this.result()?.cliPreview;
+    if (!preview) {
+      return;
+    }
+    const copied = this.clipboard.copy(preview);
+    this.copiedCli.set(copied);
+    this.copyFailed.set(!copied);
+    clearTimeout(this.copyResetTimer ?? undefined);
+    this.copyResetTimer = setTimeout(() => {
+      this.copiedCli.set(false);
+      this.copyFailed.set(false);
+      this.copyResetTimer = null;
+    }, COPY_FEEDBACK_MS);
+  }
+
+  private runLaunchCall<T>(obs$: Observable<T>): Observable<T> {
+    this.isSubmitting.set(true);
+    this.errorMessage.set('');
+    this.dialogTitleEl?.nativeElement.focus();
+    if (this.dialogRef) {
+      this.dialogRef.disableClose = true;
+    }
+    return obs$.pipe(
+      finalize(() => {
+        this.isSubmitting.set(false);
+        if (this.dialogRef) {
+          this.dialogRef.disableClose = false;
+        }
+      }),
+      takeUntilDestroyed(this.destroyRef)
+    );
+  }
+
+  private handleSingleError(err: unknown): void {
+    const resolved = dialogHelpers.resolveSingleLaunchError(
+      err,
+      this.requiresSupplementalConfirm()
+    );
+    if (resolved.promptSupplemental) {
+      this.requiresSupplementalConfirm.set(true);
+      this.confirmSupplemental.set(false);
+    }
+    this.errorMessage.set(resolved.message);
+    this.scheduleFocus();
+  }
+
+  private applyLabqualTransition(
+    transition: labqualHelpers.ILabqualTransition,
+    focusTarget?: string
+  ): void {
+    const wasShowing = this.showResults();
+    if (transition.promptSupplemental) {
+      this.requiresSupplementalConfirm.set(true);
+      this.confirmSupplemental.set(false);
+      this.errorMessage.set(dialogHelpers.SUPPLEMENTAL_NOW_REQUIRED_MESSAGE);
+    }
+    this.labqualRows.set(transition.rows);
+    if (focusTarget || (!wasShowing && this.showResults())) {
+      this.scheduleFocus(focusTarget);
+    }
+  }
+
+  private scheduleFocus(dutToRetry?: string): void {
+    queueMicrotask(() => {
+      if (this.destroyed) {
+        return;
+      }
+      if (dutToRetry) {
+        this.cdr.detectChanges();
+        if (this.dutResultsComp?.focusRetry(dutToRetry)) {
+          return;
+        }
+      }
+      this.dialogTitleEl?.nativeElement.focus();
+    });
+  }
+
+  private buildLaunchParams(dutHostname = ''): ILaunchPresetParams {
+    const dut = dialogHelpers.resolveTargetDut(
+      this.isLabqual,
+      this.isSingleDut,
+      dutHostname,
+      this.selectedDut()
+    );
+    return dialogHelpers.buildPresetLaunchParams({
+      assignment: this.assignment,
+      preset: this.preset,
+      dutHostname: dut,
+      osBuild: this.showOsBuildInput ? this.osBuild() : '',
+      testBuild: this.showTestBuildInput ? this.testBuild() : '',
+      pool: this.needsPool ? this.selectedPool() : '',
+      confirmSupplemental:
+        this.requiresSupplementalConfirm() && this.confirmSupplemental(),
+    });
+  }
+}

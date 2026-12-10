@@ -1,0 +1,442 @@
+<h2 mat-dialog-title #dialogHeading tabindex="-1" class="dialog-title" data-testid="dialog-title">
+  {{ dialogTitle() }}
+</h2>
+
+<mat-dialog-content class="dialog-content">
+  <div class="dialog-subtitle mb-4 flex flex-wrap items-center gap-1.5" data-testid="dialog-subtitle">
+    <span class="font-medium text-[#3c4043]">{{ assignment.displayName }}</span>
+    <span class="meta-sep" aria-hidden="true">&middot;</span>
+    <span>{{ deviceLabel }}</span>
+    <span class="meta-sep" aria-hidden="true">&middot;</span>
+    <span>{{ tabLabel }} v{{ preset.presetVersion }}</span>
+    <ng-container *ngIf="isSingleDut">
+      <span class="meta-sep" aria-hidden="true">&middot;</span>
+      <span>1 DUT</span>
+    </ng-container>
+  </div>
+
+  <div *ngIf="preset.description && !showResults()" class="notes-box mb-4" data-testid="preset-notes">
+    <span class="notes-label font-medium">Preset notes:</span>
+    {{ preset.description }}
+  </div>
+
+  <div
+    *ngIf="errorMessage()"
+    class="error-box mb-4 flex items-start gap-2 rounded-lg text-[13px]"
+    role="alert"
+    data-testid="launch-error"
+  >
+    <mat-icon class="status-icon shrink-0">error_outline</mat-icon>
+    <span class="min-w-0">{{ errorMessage() }}</span>
+  </div>
+
+  <ng-container *ngIf="showResults(); else formTpl">
+    <ng-container *ngIf="result() as res; else labqualResultsTpl">
+      <div
+        class="success-box mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg text-[13px] font-medium"
+        data-testid="launch-success"
+      >
+        <div class="flex items-center gap-2">
+          <mat-icon class="status-icon shrink-0">check_circle_outline</mat-icon>
+          <span>Launched successfully.</span>
+        </div>
+        <div *ngIf="res.buildLinks.length > 0" class="flex flex-wrap items-center justify-end gap-1.5">
+          <ng-container *ngFor="let link of res.buildLinks">
+            <a
+              *ngIf="safeLink(link) as safeHref; else unsafeLinkTpl"
+              [href]="safeHref"
+              [title]="safeHref"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="luci-link inline-flex max-w-full items-center gap-1.5 rounded-lg text-[13px] font-medium tabular-nums"
+              data-testid="build-link"
+            >
+              <span class="truncate">{{ formatBuildLink(safeHref) }}</span>
+              <mat-icon class="link-icon shrink-0">open_in_new</mat-icon>
+            </a>
+            <ng-template #unsafeLinkTpl>
+              <span class="unsafe-link-text text-xs" data-testid="unsafe-link">
+                Blocked non-HTTPS link: {{ link }}
+              </span>
+            </ng-template>
+          </ng-container>
+        </div>
+      </div>
+
+      <div *ngIf="res.cliPreview" class="cli-card overflow-hidden rounded-lg">
+        <div class="cli-card-header flex items-center justify-between py-1.5 pr-2.5 pl-3.5">
+          <span class="cli-card-label text-xs font-medium">Executed command</span>
+          <button
+            type="button"
+            class="copy-btn inline-flex cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium"
+            [class.copy-btn-copied]="copiedCli()"
+            (click)="copyCliPreview()"
+            data-testid="copy-cli-btn"
+          >
+            <mat-icon class="link-icon shrink-0">
+              {{ copiedCli() ? 'check' : copyFailed() ? 'error_outline' : 'content_copy' }}
+            </mat-icon>
+            <span>{{ copiedCli() ? 'Copied' : copyFailed() ? 'Copy failed' : 'Copy' }}</span>
+          </button>
+        </div>
+        <pre class="cli-preview m-0 text-xs" data-testid="cli-preview"><ng-container
+          *ngFor="let token of cliPreviewTokens(res.cliPreview); let last = last"
+        ><span class="cli-token inline-block whitespace-nowrap">{{ token }}</span><ng-container
+          *ngIf="!last"
+        > </ng-container></ng-container></pre>
+      </div>
+    </ng-container>
+
+    <ng-template #labqualResultsTpl>
+      <div
+        *ngIf="requiresSupplementalConfirm() && labqualLaunchedCount() < labqualRows().length"
+        class="warning-box mb-4"
+        data-testid="supplemental-box"
+      >
+        <mat-checkbox
+          [checked]="confirmSupplemental()"
+          [disabled]="isSubmitting()"
+          (change)="confirmSupplemental.set($event.checked)"
+          data-testid="supplemental-checkbox"
+        >
+          <span class="supplemental-label">
+            This checklist is completed. Confirm launching a supplemental run
+            (will not replace completed results).
+          </span>
+        </mat-checkbox>
+      </div>
+      <app-labqual-dut-results
+        [rows]="labqualRows()"
+        [retryDisabled]="retryDisabled()"
+        (retryDut)="retryLabqualDut($event)"
+      />
+    </ng-template>
+  </ng-container>
+
+  <ng-template #formTpl>
+    <form id="launch-preset-form" class="dialog-form flex flex-col gap-4 pt-1" (ngSubmit)="submit()">
+      <div
+        *ngIf="dutsError; else dutsLoadingTpl"
+        class="error-box flex items-start gap-2 rounded-lg text-[13px]"
+        role="alert"
+        data-testid="duts-error-warning"
+      >
+        <mat-icon class="status-icon shrink-0">error_outline</mat-icon>
+        <span class="min-w-0">{{
+          formatDutsError(
+            dutsError,
+            availableDuts.length > 0 || availablePools.length > 0,
+            isLabqual,
+            isSingleDut
+          )
+        }}</span>
+      </div>
+      <ng-template #dutsLoadingTpl>
+        <div
+          *ngIf="dutsLoading && availableDuts.length === 0"
+          class="notes-box"
+          data-testid="duts-loading-note"
+        >
+          Enrolled DUTs were still loading when this dialog opened. Reopen it
+          to pick from the list, or enter details manually.
+        </div>
+      </ng-template>
+
+      <ng-container *ngIf="isSingleDut">
+        <mat-form-field
+          *ngIf="availableDuts.length > 0; else manualSingleDutTpl"
+          appearance="outline"
+          subscriptSizing="dynamic"
+          class="w-full"
+        >
+          <mat-label>DUT hostname</mat-label>
+          <mat-select
+            name="dut"
+            [ngModel]="selectedDut()"
+            (ngModelChange)="onSingleDutChange($event)"
+            required
+            panelClass="dashboard-select-panel"
+            data-testid="single-dut-select"
+          >
+            <mat-option *ngFor="let dut of availableDuts" [value]="dut.hostname">
+              {{ dutOptionLabel(dut) }}
+            </mat-option>
+          </mat-select>
+          <mat-hint>Select one DUT to run this preset on</mat-hint>
+        </mat-form-field>
+
+        <ng-template #manualSingleDutTpl>
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-full">
+            <mat-label>DUT hostname</mat-label>
+            <input
+              matInput
+              name="dut"
+              [ngModel]="selectedDut()"
+              (ngModelChange)="onSingleDutChange($event)"
+              placeholder="satlab-xxxx-dut1"
+              required
+              data-testid="single-dut-input"
+            />
+            <mat-hint>{{
+              dutsError || dutsLoading
+                ? 'DUT list unavailable. Enter the DUT hostname.'
+                : 'No enrolled ' + deviceLabel + ' DUTs detected'
+            }}</mat-hint>
+          </mat-form-field>
+        </ng-template>
+      </ng-container>
+
+      <ng-container *ngIf="isLabqual">
+        <mat-form-field
+          *ngIf="availableDuts.length > 0; else manualLabqualDutsTpl"
+          appearance="outline"
+          subscriptSizing="dynamic"
+          class="w-full"
+        >
+          <mat-label>Target DUTs (LabQual)</mat-label>
+          <mat-select
+            multiple
+            name="duts"
+            [ngModel]="selectedDuts()"
+            (ngModelChange)="selectedDuts.set($event)"
+            required
+            panelClass="dashboard-select-panel"
+            data-testid="labqual-duts-select"
+          >
+            <mat-option *ngFor="let dut of availableDuts" [value]="dut.hostname">
+              {{ dutOptionLabel(dut) }}
+            </mat-option>
+          </mat-select>
+          <mat-hint>Select one or more DUTs (one LabQual run is launched per DUT)</mat-hint>
+        </mat-form-field>
+
+        <ng-template #manualLabqualDutsTpl>
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-full">
+            <mat-label>Target DUTs (LabQual)</mat-label>
+            <input
+              matInput
+              name="duts"
+              [ngModel]="manualLabqualDuts()"
+              (ngModelChange)="onManualLabqualDutsChange($event)"
+              placeholder="satlab-xxxx-dut1, satlab-xxxx-dut2"
+              required
+              data-testid="labqual-duts-input"
+            />
+            <mat-hint data-testid="labqual-duts-hint">{{
+              dutsError || dutsLoading
+                ? 'DUT list unavailable. Enter hostnames separated by commas.'
+                : 'No enrolled DUTs found for ' +
+                  deviceLabel +
+                  '. Enroll a DUT first, or enter hostnames separated by commas.'
+            }}</mat-hint>
+          </mat-form-field>
+        </ng-template>
+
+        <div class="notes-box">
+          Firmware version is applied automatically from the assignment cycle
+          (or Satlab stable firmware if unset).
+        </div>
+      </ng-container>
+
+      <ng-container *ngIf="needsPool">
+        <mat-form-field
+          *ngIf="poolOptions().length > 0; else noPoolOptionsTpl"
+          appearance="outline"
+          subscriptSizing="dynamic"
+          class="w-full"
+        >
+          <mat-label>Pool</mat-label>
+          <mat-select
+            name="pool"
+            [ngModel]="selectedPool()"
+            (ngModelChange)="selectedPool.set($event)"
+            required
+            panelClass="dashboard-select-panel"
+            data-testid="pool-select"
+          >
+            <mat-option *ngFor="let pool of poolOptions()" [value]="pool">
+              {{ poolOptionLabel(pool) }}
+            </mat-option>
+          </mat-select>
+          <mat-hint>{{
+            isSingleDut ? 'Pool of the selected DUT' : 'Target pool with ' + deviceLabel + ' DUTs'
+          }}</mat-hint>
+        </mat-form-field>
+
+        <ng-template #noPoolOptionsTpl>
+          <mat-form-field
+            *ngIf="isSingleDut && availableDuts.length > 0 && !selectedDut(); else manualPoolTpl"
+            appearance="outline"
+            subscriptSizing="dynamic"
+            class="w-full"
+          >
+            <mat-label>Pool</mat-label>
+            <mat-select
+              name="pool"
+              disabled
+              placeholder="Select a DUT first"
+              panelClass="dashboard-select-panel"
+              data-testid="pool-select"
+            ></mat-select>
+            <mat-hint>Select a DUT first</mat-hint>
+          </mat-form-field>
+
+          <ng-template #manualPoolTpl>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-full">
+              <mat-label>Pool</mat-label>
+              <input
+                matInput
+                name="pool"
+                [ngModel]="selectedPool()"
+                (ngModelChange)="selectedPool.set($event)"
+                placeholder="Enter pool name"
+                required
+                data-testid="pool-input"
+              />
+              <mat-hint>{{
+                isSingleDut
+                  ? 'Enter the pool the selected DUT belongs to'
+                  : dutsError || dutsLoading
+                  ? 'Pool list unavailable. Enter the pool name.'
+                  : 'No enrolled pools detected for ' + deviceLabel
+              }}</mat-hint>
+            </mat-form-field>
+          </ng-template>
+        </ng-template>
+      </ng-container>
+
+      <mat-form-field
+        *ngIf="showOsBuildInput; else skipProvisionNoteTpl"
+        appearance="outline"
+        subscriptSizing="dynamic"
+        class="w-full"
+      >
+        <mat-label>OS build</mat-label>
+        <input
+          #osBuildInput
+          matInput
+          name="osBuild"
+          [ngModel]="osBuild()"
+          (ngModelChange)="osBuild.set($event)"
+          [required]="osBuildRequired"
+          placeholder="e.g. 15200215"
+          data-testid="os-build-input"
+        />
+        <mat-hint
+          *ngIf="isOsBuildOverridden(); else defaultOsBuildHintTpl"
+          class="override-hint inline-flex items-center gap-1 tabular-nums"
+          data-testid="os-build-override-cue"
+        >
+          <mat-icon class="link-icon override-icon shrink-0">warning_amber</mat-icon>
+          <span>Overrides cycle build <strong>{{ assignment.osBuild }}</strong></span>
+          <button
+            type="button"
+            class="override-reset-btn ml-1 cursor-pointer text-xs font-medium"
+            (click)="resetOsBuild()"
+            data-testid="os-build-reset-btn"
+          >
+            Reset
+          </button>
+        </mat-hint>
+        <ng-template #defaultOsBuildHintTpl>
+          <mat-hint *ngIf="isLabqual" data-testid="os-build-hint">{{
+            assignment.osBuild
+              ? 'Pre-filled from cycle (' +
+                assignment.osBuild +
+                '). Edit to override, or leave blank to use the cycle build.'
+              : 'Optional for LabQual. Leave blank to use Satlab stable OS version.'
+          }}</mat-hint>
+          <mat-hint *ngIf="!isLabqual" data-testid="os-build-hint">{{
+            assignment.osBuild
+              ? 'Pre-filled from cycle (' + assignment.osBuild + '). Edit to override.'
+              : 'Required. Enter the Android Desktop OS build ID.'
+          }}</mat-hint>
+        </ng-template>
+      </mat-form-field>
+
+      <ng-template #skipProvisionNoteTpl>
+        <div class="notes-box" data-testid="skip-provision-note">
+          Skips OS provisioning: this preset runs on the DUT's current OS, so
+          no OS build is passed.
+        </div>
+      </ng-template>
+
+      <mat-form-field *ngIf="showTestBuildInput" appearance="outline" subscriptSizing="dynamic" class="w-full">
+        <mat-label>Test build</mat-label>
+        <input
+          matInput
+          name="testBuild"
+          [ngModel]="testBuild()"
+          (ngModelChange)="testBuild.set($event)"
+          [required]="testBuildRequired"
+          placeholder="Android build ID or Google Drive file ID"
+          data-testid="test-build-input"
+        />
+        <mat-hint>{{
+          testBuildRequired
+            ? 'Required because this preset skips provisioning without a test branch.'
+            : 'Optional override for devices or branches without a pinned test build.'
+        }}</mat-hint>
+      </mat-form-field>
+
+      <div *ngIf="requiresSupplementalConfirm()" class="warning-box" data-testid="supplemental-box">
+        <mat-checkbox
+          [checked]="confirmSupplemental()"
+          [disabled]="isSubmitting()"
+          (change)="confirmSupplemental.set($event.checked)"
+          data-testid="supplemental-checkbox"
+        >
+          <span class="supplemental-label">
+            This checklist is completed. Confirm launching a supplemental run
+            (will not replace completed results).
+          </span>
+        </mat-checkbox>
+      </div>
+    </form>
+  </ng-template>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end" class="dialog-actions">
+  <button mat-button type="button" class="cancel-btn" mat-dialog-close [disabled]="isSubmitting()">
+    {{ showResults() ? 'Close' : 'Cancel' }}
+  </button>
+
+  <a
+    *ngIf="!isSubmitting() && (result() || labqualLaunchedCount() > 0)"
+    mat-stroked-button
+    routerLink="/view_jobs"
+    mat-dialog-close
+    class="view-jobs-btn"
+    data-testid="result-view-jobs-link"
+  >
+    View jobs
+    <mat-icon iconPositionEnd class="link-icon">arrow_forward</mat-icon>
+  </a>
+
+  <button
+    *ngIf="!showResults()"
+    mat-flat-button
+    type="submit"
+    form="launch-preset-form"
+    class="primary-btn"
+    [disabled]="!canSubmit()"
+    data-testid="submit-launch-btn"
+  >
+    <span class="inline-flex items-center gap-2">
+      <mat-spinner *ngIf="isSubmitting()" diameter="16"></mat-spinner>
+      <span>{{ isSubmitting() ? 'Launching...' : 'Launch' }}</span>
+    </span>
+  </button>
+
+  <button
+    *ngIf="canResumeLabqual()"
+    mat-flat-button
+    type="button"
+    class="primary-btn"
+    [disabled]="!canSubmit()"
+    (click)="submit()"
+    data-testid="submit-launch-btn"
+  >
+    <span>Launch remaining</span>
+  </button>
+</mat-dialog-actions>

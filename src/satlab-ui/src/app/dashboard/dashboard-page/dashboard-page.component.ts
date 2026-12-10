@@ -13,6 +13,7 @@ import {
 } from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {MatButtonModule} from '@angular/material/button';
+import {MatDialog, MatDialogModule} from '@angular/material/dialog';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
@@ -31,7 +32,12 @@ import {
   AssignmentCardComponent,
   IRunAssignmentEvent,
 } from '../assignment-card/assignment-card.component';
+import {IDutDialogContext} from '../dialog-helpers';
 import {extractErrorMessage} from '../error-helpers';
+import {
+  ILaunchPresetDialogData,
+  LaunchPresetDialogComponent,
+} from '../launch-preset-dialog/launch-preset-dialog.component';
 
 interface StateTabDef {
   readonly state: AssignmentStateTab;
@@ -69,6 +75,7 @@ const LOAD_DUTS_TIMEOUT_ERROR = 'request timed out';
   imports: [
     CommonModule,
     MatButtonModule,
+    MatDialogModule,
     MatFormFieldModule,
     MatIconModule,
     MatProgressSpinnerModule,
@@ -82,6 +89,7 @@ const LOAD_DUTS_TIMEOUT_ERROR = 'request timed out';
 export class DashboardPageComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly dashboardService = inject(PresetsDashboardService);
+  private readonly dialog = inject(MatDialog);
   private readonly notification = inject(NotificationService);
   private readonly refreshRequests$ = new Subject<boolean>();
   private readonly dutsRefreshRequests$ = new Subject<void>();
@@ -246,12 +254,18 @@ export class DashboardPageComponent implements OnInit {
     assignment: IAssignmentView;
     preset: IPresetView;
   }): void {
-    this.notification.info(
-      `Ready to run "${event.preset.displayName}" for ${formatDeviceKey(
-        event.assignment.board,
-        event.assignment.model
-      )}.`
-    );
+    const data: ILaunchPresetDialogData = {
+      assignment: event.assignment,
+      preset: event.preset,
+      ...this.dutContextFor(event.assignment),
+    };
+    this.dialog.open(LaunchPresetDialogComponent, {
+      width: '600px',
+      maxWidth: '95vw',
+      autoFocus: 'first-heading',
+      panelClass: 'dashboard-dialog',
+      data,
+    });
   }
 
   protected onRunAll({assignment, presetIds}: IRunAssignmentEvent): void {
@@ -263,6 +277,28 @@ export class DashboardPageComponent implements OnInit {
     this.notification.info(
       `Ready to run ${target} for "${assignment.displayName}".`
     );
+  }
+
+  /**
+   * DUT/pool context handed to launch dialogs, including whether the DUT list
+   * is still loading or failed so dialogs never claim "no DUTs enrolled" when
+   * the list is simply unavailable.
+   */
+  private dutContextFor(assignment: IAssignmentView): IDutDialogContext {
+    return {
+      availablePools: this.dashboardService.getPoolsForDevice(
+        this.duts(),
+        assignment.board,
+        assignment.model
+      ),
+      availableDuts: this.dashboardService.getDutsForDevice(
+        this.duts(),
+        assignment.board,
+        assignment.model
+      ),
+      dutsLoading: this.dutsLoading(),
+      dutsError: this.dutsError(),
+    };
   }
 
   private setupRefreshStream(): void {

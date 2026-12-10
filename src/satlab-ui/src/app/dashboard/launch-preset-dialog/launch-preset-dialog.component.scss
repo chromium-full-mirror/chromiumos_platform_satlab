@@ -1,0 +1,109 @@
+// Shared dialog surface, header, form, callout, and action styles live under
+// `.dashboard-dialog` in src/styles.scss.
+$font-family: Roboto, 'Helvetica Neue', sans-serif;
+
+:host {
+  display: block;
+  font-family: $font-family;
+}
+
+.dialog-content {
+  max-height: 74vh;
+}
+
+.notes-box {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #f6f8fa;
+  border: 1px solid #e4e8ee;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #4b5563;
+  overflow-wrap: anywhere;
+}
+
+.notes-label {
+  color: #1f2328;
+}
+
+.override-icon {
+  color: #e37400;
+}
+
+.override-reset-btn {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  font-family: $font-family;
+  color: #1a73e8;
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.warning-box {
+  border-radius: 8px;
+}
+
+.supplemental-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #5c3d00;
+}
+
+.success-box {
+  padding: 10px 14px;
+  background: #ecfdf3;
+  border: 1px solid #c3e6cf;
+  color: #137333;
+}
+
+.unsafe-link-text {
+  color: #b06000;
+  overflow-wrap: anywhere;
+}
+
+.link-icon {
+  font-size: 15px;
+  width: 15px;
+  height: 15px;
+  line-height: 15px;
+}
+
+.cli-card {
+  background: #f6f8fa;
+  border: 1px solid #e2e6ec;
+}
+
+.cli-card-header {
+  background: #eef2f6;
+  border-bottom: 1px solid #e2e6ec;
+}
+
+.cli-card-label {
+  color: #5f6368;
+}
+
+.copy-btn {
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: #1a73e8;
+  font-family: $font-family;
+  &:hover {
+    background: #e2eaf8;
+  }
+}
+
+.copy-btn-copied {
+  color: #137333;
+}
+
+.cli-preview {
+  padding: 12px 14px;
+  color: #1f2328;
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}

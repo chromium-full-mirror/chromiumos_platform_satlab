@@ -1,0 +1,134 @@
+$font-family: Roboto, 'Helvetica Neue', sans-serif;
+
+:host {
+  display: block;
+  font-family: $font-family;
+}
+
+.summary-bar {
+  border: 1px solid #e2e6ec;
+  background: #f6f8fa;
+  color: #1f2328;
+}
+
+.summary-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dot-ok {
+  background: #1e8e3e;
+}
+
+.dot-err {
+  background: #d93025;
+}
+
+.dot-active {
+  background: #1a73e8;
+}
+
+.failed-summary {
+  color: #a50e0e;
+}
+
+.dut-row {
+  background: #fff;
+}
+
+.dut-row-failed {
+  background: #fef8f8;
+}
+
+.dut-hostname {
+  color: #202124;
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.state-icon {
+  font-size: 17px;
+  width: 17px;
+  height: 17px;
+  line-height: 17px;
+}
+
+.state-icon-launched {
+  color: #137333;
+}
+
+.state-icon-failed {
+  color: #a50e0e;
+}
+
+.state-icon-pending {
+  color: #5f6368;
+}
+
+.state-badge {
+  background: #f1f3f4;
+  color: #5f6368;
+}
+
+.state-badge-launching {
+  background: #e8f0fe;
+  color: #1967d2;
+}
+
+.state-badge-launched {
+  background: #e6f4ea;
+  color: #137333;
+}
+
+.state-badge-failed {
+  background: #fce8e6;
+  color: #a50e0e;
+}
+
+.row-error {
+  color: #a50e0e;
+  overflow-wrap: anywhere;
+}
+
+.retry-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border-color: #d5dae1;
+  background: #fff;
+  color: #1a73e8;
+  font-size: 12.5px;
+  font-weight: 500;
+  &:hover:not(:disabled) {
+    background: #f4f8fe;
+  }
+  &:disabled {
+    color: #9aa0a6;
+    border-color: #e8eaed;
+    background: transparent;
+    cursor: default;
+  }
+}
+
+.link-icon {
+  font-size: 15px;
+  width: 15px;
+  height: 15px;
+  line-height: 15px;
+}
+
+.luci-link {
+  padding: 4px 9px;
+  border: 1px solid #dadce0;
+  background: #fff;
+  color: #1a73e8;
+  text-decoration: none;
+  &:hover {
+    background: #f4f8fe;
+  }
+}
+
+.unsafe-link-text {
+  color: #b06000;
+  overflow-wrap: anywhere;
+}
