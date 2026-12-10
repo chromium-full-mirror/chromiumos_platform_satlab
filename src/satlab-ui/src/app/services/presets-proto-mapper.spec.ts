@@ -61,7 +61,10 @@ describe('presets-proto-mapper', () => {
       .setTab(PresetView.Tab.SUITE)
       .setSingleDut(false)
       .setTestBuild(PresetView.TestBuild.OPTIONAL)
-      .setCustomizable(true);
+      .setCustomizable(true)
+      .setOsTarget('brya-trunk_staging-userdebug')
+      .setTestBranch('git_main-cts')
+      .setTestTarget('test_suites_x86_64');
 
     const assignmentProto = new AssignmentView()
       .setAssignmentId('a-123')
@@ -97,6 +100,9 @@ describe('presets-proto-mapper', () => {
       testBuild: 'OPTIONAL',
       customizable: true,
       requiresOsBuild: false,
+      osTarget: 'brya-trunk_staging-userdebug',
+      testBranch: 'git_main-cts',
+      testTarget: 'test_suites_x86_64',
     });
   });
 
@@ -180,6 +186,9 @@ describe('presets-proto-mapper', () => {
       testBuild: 'UNKNOWN',
       customizable: false,
       requiresOsBuild: false,
+      osTarget: '',
+      testBranch: '',
+      testTarget: '',
     });
   });
 

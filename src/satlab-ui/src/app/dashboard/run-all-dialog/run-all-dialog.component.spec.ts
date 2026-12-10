@@ -59,6 +59,9 @@ function makePreset(overrides: Partial<IPresetView> = {}): IPresetView {
     testBuild: 'OPTIONAL',
     customizable: true,
     requiresOsBuild: true,
+    osTarget: '',
+    testBranch: '',
+    testTarget: '',
     ...overrides,
   };
 }

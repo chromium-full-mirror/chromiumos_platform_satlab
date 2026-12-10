@@ -141,7 +141,10 @@ describe('SatlabRpcService presets RPCs', () => {
                   .setPresetId('p-1')
                   .setTab(PresetView.Tab.LABQUAL)
                   .setTestBuild(PresetView.TestBuild.REQUIRED)
-                  .setRequiresOsBuild(true),
+                  .setRequiresOsBuild(true)
+                  .setOsTarget('brya-trunk_staging-userdebug')
+                  .setTestBranch('git_main-xts')
+                  .setTestTarget('test_suites_x86_64'),
               ]),
           ])
       );
@@ -159,6 +162,9 @@ describe('SatlabRpcService presets RPCs', () => {
           tab: 'LABQUAL',
           testBuild: 'REQUIRED',
           requiresOsBuild: true,
+          osTarget: 'brya-trunk_staging-userdebug',
+          testBranch: 'git_main-xts',
+          testTarget: 'test_suites_x86_64',
         })
       );
     });

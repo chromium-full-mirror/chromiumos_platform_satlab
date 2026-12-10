@@ -70,6 +70,9 @@ export function toPresetView(proto: PresetView): IPresetView {
     testBuild: toPresetTestBuild(proto.getTestBuild()),
     customizable: proto.getCustomizable(),
     requiresOsBuild: proto.getRequiresOsBuild(),
+    osTarget: proto.getOsTarget(),
+    testBranch: proto.getTestBranch(),
+    testTarget: proto.getTestTarget(),
   };
 }
 

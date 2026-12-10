@@ -29,6 +29,15 @@ export interface IPresetView {
    * provision an OS). False for skip-provisioning presets and LabQual.
    */
   readonly requiresOsBuild: boolean;
+  /**
+   * Resolved OS build target (from satlab_run.os_target when
+   * skip-provisioning != "true", or labqual.os_target); empty otherwise.
+   */
+  readonly osTarget: string;
+  /** satlab_run flags["test-branch"]; empty when unset or not satlab_run. */
+  readonly testBranch: string;
+  /** satlab_run flags["test-target"]; empty when unset or not satlab_run. */
+  readonly testTarget: string;
 }
 
 export interface IAssignmentView {

@@ -42,6 +42,16 @@ service SatlabRpcService {
   rpc GetXtsPins(GetXtsPinsRequest) returns (GetXtsPinsResponse);
   rpc PrefetchArtifacts(PrefetchArtifactsRequest) returns (stream PrefetchArtifactsResponse);
   rpc IsAndroidReleaseBranch(IsAndroidReleaseBranchRequest) returns (IsAndroidReleaseBranchResponse);
+  // Resolves the Android Build branch for a given build ID.
+  //
+  // Status codes:
+  // - INVALID_ARGUMENT: nil request, missing or invalid build_id (must be an
+  //   Android build ID), or invalid target.
+  // - NOT_FOUND: no branch found for build_id.
+  // - CANCELLED / DEADLINE_EXCEEDED: caller context cancelled or timed out.
+  // - INTERNAL: upstream lookup failure.
+  rpc GetAndroidBuildBranch(GetAndroidBuildBranchRequest)
+      returns (GetAndroidBuildBranchResponse);
 
   // Autoqual
   rpc ListTestEfforts(ListTestEffortsRequest) returns (ListTestEffortsResponse);
@@ -2032,7 +2042,7 @@ message AssignmentView {
 }
 
 // Host view of one AssignedPreset, derived from public MoblabAPI fields only.
-// NEXT_TAG = 13
+// NEXT_TAG = 16
 message PresetView {
   // NEXT_TAG = 6
   enum Tab {
@@ -2078,6 +2088,13 @@ message PresetView {
   // with a non-empty os_target and skip-provisioning unset/false). False for
   // skip-provisioning presets and LabQual (where os_build is optional).
   bool requires_os_build = 12;
+  // Resolved OS build target (from satlab_run.os_target when
+  // skip-provisioning != "true", or labqual.os_target); empty otherwise.
+  string os_target = 13;
+  // satlab_run flags["test-branch"]; empty when unset or not satlab_run.
+  string test_branch = 14;
+  // satlab_run flags["test-target"]; empty when unset or not satlab_run.
+  string test_target = 15;
 }
 
 // NEXT_TAG = 8
@@ -2156,4 +2173,19 @@ message LaunchAssignmentPresetsResponse {
   // Presets that must be launched individually (LabQual, SINGLE_DUT,
   // test_build == REQUIRED) or are not launchable.
   repeated string skipped_preset_ids = 3;
+}
+
+// NEXT_TAG = 3
+message GetAndroidBuildBranchRequest {
+  // Required. Android build ID to resolve (e.g. "12345678").
+  string build_id = 1;
+  // Optional. Android build target for direct O(1) lookup (e.g.
+  // "brya-trunk_staging-userdebug").
+  string target = 2;
+}
+
+// NEXT_TAG = 2
+message GetAndroidBuildBranchResponse {
+  // Resolved Android Build branch name (e.g. "arsp-27Q1-desktop-release").
+  string branch = 1;
 }
