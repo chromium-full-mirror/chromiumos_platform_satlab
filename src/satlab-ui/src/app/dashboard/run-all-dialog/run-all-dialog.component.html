@@ -380,53 +380,33 @@
         </mat-form-field>
       </ng-template>
 
-      <mat-form-field
+      <app-build-autocomplete-field
+        #osBuildField
         *ngIf="osBuildRequired(); else runAllSkipProvisionTpl"
-        appearance="outline"
-        subscriptSizing="dynamic"
-        class="w-full"
-      >
-        <mat-label>OS build</mat-label>
-        <input
-          #osBuildInput
-          matInput
-          name="osBuild"
-          [ngModel]="osBuild()"
-          (ngModelChange)="osBuild.set($event)"
-          required
-          placeholder="e.g. 15200215"
-          data-testid="run-all-os-build-input"
-        />
-        <mat-hint
-          *ngIf="isOsBuildOverridden(); else defaultRunAllOsBuildHintTpl"
-          class="override-hint inline-flex items-center gap-1 tabular-nums"
-          data-testid="run-all-os-build-override-cue"
-        >
-          <mat-icon class="icon-15 shrink-0 text-[#e37400]"
-            >warning_amber</mat-icon
-          >
-          <span>
-            Overrides cycle build <strong>{{ assignment.osBuild }}</strong>
-          </span>
-          <button
-            type="button"
-            class="link-btn ml-0.5 cursor-pointer text-xs font-medium"
-            (click)="resetOsBuild()"
-            data-testid="run-all-os-build-reset-btn"
-          >
-            Reset
-          </button>
-        </mat-hint>
-        <ng-template #defaultRunAllOsBuildHintTpl>
-          <mat-hint>{{
-            assignment.osBuild
-              ? 'Pre-filled from cycle ' +
-                assignment.cycle +
-                '. Edit to override.'
-              : 'Required. Enter the Android Desktop OS build ID.'
-          }}</mat-hint>
-        </ng-template>
-      </mat-form-field>
+        label="OS build"
+        inputName="osBuild"
+        placeholder="e.g. 15200215"
+        [value]="osBuild()"
+        (valueChange)="osBuild.set($event)"
+        [required]="true"
+        [cycleBuild]="assignment.osBuild"
+        [overridden]="isOsBuildOverridden()"
+        (resetToCycle)="resetOsBuild()"
+        [defaultHint]="
+          assignment.osBuild
+            ? 'Pre-filled from cycle ' +
+              assignment.cycle +
+              '. Edit to override.'
+            : 'Required. Enter the Android Desktop OS build ID.'
+        "
+        [board]="assignment.board"
+        [model]="assignment.model"
+        [targets]="chosenOsTargets()"
+        inputTestId="run-all-os-build-input"
+        overrideCueTestId="run-all-os-build-override-cue"
+        resetBtnTestId="run-all-os-build-reset-btn"
+        data-testid="run-all-os-build-field"
+      />
 
       <ng-template #runAllSkipProvisionTpl>
         <div

@@ -39,6 +39,8 @@ import {
   toSafeHttpsUrl,
 } from '../../models/presets';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
+import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
+import {collectUniqueOsTargets} from '../build-autocomplete-field/build-autocomplete-helpers';
 import {
   formatLuciBuildLabel,
   formatPoolOptionLabel,
@@ -188,6 +190,7 @@ function formatExcludedSummary(
   selector: 'app-run-all-dialog',
   standalone: true,
   imports: [
+    BuildAutocompleteFieldComponent,
     CommonModule,
     FormsModule,
     MatButtonModule,
@@ -206,8 +209,8 @@ function formatExcludedSummary(
 })
 export class RunAllDialogComponent implements OnDestroy {
   @ViewChild('dialogHeading') private dialogTitleEl?: ElementRef<HTMLElement>;
-  @ViewChild('osBuildInput')
-  private osBuildInputEl?: ElementRef<HTMLInputElement>;
+  @ViewChild('osBuildField')
+  private osBuildField?: BuildAutocompleteFieldComponent;
 
   private readonly destroyRef = inject(DestroyRef);
   private readonly dashboardService = inject(PresetsDashboardService);
@@ -299,6 +302,11 @@ export class RunAllDialogComponent implements OnDestroy {
   /** True when at least one chosen preset provisions an OS. */
   protected readonly osBuildRequired = computed<boolean>(() =>
     this.chosenPresets().some(preset => preset.requiresOsBuild)
+  );
+
+  /** Unique sorted OS build targets across chosen OS-provisioning presets. */
+  protected readonly chosenOsTargets = computed<readonly string[]>(() =>
+    collectUniqueOsTargets(this.chosenPresets())
   );
 
   /** Static while choosing so the title never jumps as checkboxes toggle. */
@@ -482,7 +490,7 @@ export class RunAllDialogComponent implements OnDestroy {
 
   protected resetOsBuild(): void {
     this.osBuild.set((this.assignment.osBuild ?? '').trim());
-    this.osBuildInputEl?.nativeElement.focus();
+    this.osBuildField?.focusInputQuietly();
   }
 
   protected submit(): void {

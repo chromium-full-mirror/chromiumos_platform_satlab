@@ -36,6 +36,8 @@ import {
   toSafeHttpsUrl,
 } from '../../models/presets';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
+import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
+import {resolvePresetBuildTargets} from '../build-autocomplete-field/build-autocomplete-helpers';
 import * as dialogHelpers from '../dialog-helpers';
 import {ILaunchPresetDialogData} from '../dialog-helpers';
 import {LabqualDutResultsComponent} from './labqual-dut-results.component';
@@ -50,6 +52,7 @@ export {ILaunchPresetDialogData};
   selector: 'app-launch-preset-dialog',
   standalone: true,
   imports: [
+    BuildAutocompleteFieldComponent,
     CommonModule,
     FormsModule,
     LabqualDutResultsComponent,
@@ -69,8 +72,8 @@ export {ILaunchPresetDialogData};
 })
 export class LaunchPresetDialogComponent implements OnDestroy {
   @ViewChild('dialogHeading') private dialogTitleEl?: ElementRef<HTMLElement>;
-  @ViewChild('osBuildInput')
-  private osBuildInputEl?: ElementRef<HTMLInputElement>;
+  @ViewChild('osBuildField')
+  private osBuildField?: BuildAutocompleteFieldComponent;
   @ViewChild(LabqualDutResultsComponent)
   private dutResultsComp?: LabqualDutResultsComponent;
 
@@ -137,6 +140,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
     this.preset.testBuild === 'REQUIRED' ||
     this.preset.testBuild === 'OPTIONAL';
   protected readonly testBuildRequired = this.preset.testBuild === 'REQUIRED';
+  protected readonly buildTargets = resolvePresetBuildTargets(this.preset);
   protected readonly dutOptionLabel = dialogHelpers.formatDutOptionLabel;
   protected readonly safeLink = toSafeHttpsUrl;
   protected readonly formatBuildLink = dialogHelpers.formatLuciBuildLabel;
@@ -213,7 +217,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
 
   protected resetOsBuild(): void {
     this.osBuild.set((this.assignment.osBuild ?? '').trim());
-    this.osBuildInputEl?.nativeElement.focus();
+    this.osBuildField?.focusInputQuietly();
   }
 
   protected onSingleDutChange(hostname: string): void {
@@ -376,16 +380,15 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   }
 
   private buildLaunchParams(dutHostname = ''): ILaunchPresetParams {
-    const dut = dialogHelpers.resolveTargetDut(
-      this.isLabqual,
-      this.isSingleDut,
-      dutHostname,
-      this.selectedDut()
-    );
     return dialogHelpers.buildPresetLaunchParams({
       assignment: this.assignment,
       preset: this.preset,
-      dutHostname: dut,
+      dutHostname: dialogHelpers.resolveTargetDut(
+        this.isLabqual,
+        this.isSingleDut,
+        dutHostname,
+        this.selectedDut()
+      ),
       osBuild: this.showOsBuildInput ? this.osBuild() : '',
       testBuild: this.showTestBuildInput ? this.testBuild() : '',
       pool: this.needsPool ? this.selectedPool() : '',

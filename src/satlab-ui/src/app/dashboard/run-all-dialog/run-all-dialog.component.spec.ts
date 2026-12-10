@@ -10,6 +10,7 @@ import {
   ILaunchAssignmentPresetsResult,
   IPresetView,
 } from '../../models/presets';
+import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {
   IRunAllDialogData,
@@ -159,6 +160,7 @@ interface IRunAllTestApi {
 
 describe('RunAllDialogComponent', () => {
   let dashboardSpy: jasmine.SpyObj<PresetsDashboardService>;
+  let suggestionsSpy: jasmine.SpyObj<PresetBuildSuggestionsService>;
   let dialogRefStub: {disableClose: boolean; close: jasmine.Spy};
   let fixture: ComponentFixture<RunAllDialogComponent>;
   let api: IRunAllTestApi;
@@ -166,13 +168,26 @@ describe('RunAllDialogComponent', () => {
 
   async function createDialog(
     data: IRunAllDialogData,
-    options: {withDialogRef?: boolean} = {}
+    options: {
+      withDialogRef?: boolean;
+      configureSuggestions?: (
+        spy: jasmine.SpyObj<PresetBuildSuggestionsService>
+      ) => void;
+    } = {}
   ): Promise<ComponentFixture<RunAllDialogComponent>> {
     const withDialogRef = options.withDialogRef ?? true;
     dashboardSpy = jasmine.createSpyObj<PresetsDashboardService>(
       'PresetsDashboardService',
       ['launchAssignmentPresets']
     );
+    suggestionsSpy = jasmine.createSpyObj<PresetBuildSuggestionsService>(
+      'PresetBuildSuggestionsService',
+      ['getAndroidBuildBranch', 'listBranches', 'listBuilds']
+    );
+    suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
+    suggestionsSpy.listBranches.and.returnValue(of([]));
+    suggestionsSpy.listBuilds.and.returnValue(of([]));
+    options.configureSuggestions?.(suggestionsSpy);
     dialogRefStub = {
       disableClose: false,
       close: jasmine.createSpy('close'),
@@ -188,6 +203,7 @@ describe('RunAllDialogComponent', () => {
           useValue: withDialogRef ? dialogRefStub : null,
         },
         {provide: PresetsDashboardService, useValue: dashboardSpy},
+        {provide: PresetBuildSuggestionsService, useValue: suggestionsSpy},
       ],
     }).compileComponents();
 
@@ -1658,6 +1674,129 @@ describe('RunAllDialogComponent', () => {
       );
       clickPreset(0);
       expect(query('run-all-concurrency-hint')).toBeNull();
+    });
+  });
+
+  describe('OS build suggestions reactivity', () => {
+    it('reacts to unique sorted osTargets via distinctUntilChanged + switchMap and preserves Reset focus', async () => {
+      const initialBuilds$ = new Subject<string[]>();
+      const narrowedBuilds$ = new Subject<string[]>();
+      let listBuildsCalls = 0;
+
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset({
+                presetId: 'p-1',
+                displayName: 'CTS A',
+                osTarget: 'brya-b-userdebug',
+              }),
+              makePreset({
+                presetId: 'p-2',
+                displayName: 'CTS B',
+                osTarget: 'brya-a-userdebug',
+              }),
+              makePreset({
+                presetId: 'p-3',
+                displayName: 'CTS B2',
+                osTarget: 'brya-a-userdebug',
+              }),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.getAndroidBuildBranch.and.returnValue(
+              of('arsp-27Q1-desktop-release')
+            );
+            spy.listBuilds.and.callFake(() => {
+              listBuildsCalls++;
+              return listBuildsCalls === 1
+                ? initialBuilds$.asObservable()
+                : narrowedBuilds$.asObservable();
+            });
+          },
+        }
+      );
+
+      // Initial call gets deduplicated sorted targets and empty target hint.
+      expect(suggestionsSpy.getAndroidBuildBranch).toHaveBeenCalledWith(
+        '15200215',
+        ''
+      );
+      expect(suggestionsSpy.listBuilds).toHaveBeenCalledWith(
+        'brya',
+        'arsp-27Q1-desktop-release',
+        ['brya-a-userdebug', 'brya-b-userdebug']
+      );
+      // Launch stays non-blocking while builds load.
+      expect(submitBtn()?.disabled).toBeFalse();
+
+      // Unchecking p-3 leaves unique targets unchanged -> distinctUntilChanged skips RPC.
+      const boxes = Array.from(
+        el.querySelectorAll<HTMLElement>(
+          '[data-testid="runnable-preset-checkbox"] input'
+        )
+      ) as HTMLInputElement[];
+      boxes[2].click();
+      fixture.detectChanges();
+      expect(suggestionsSpy.listBuilds).toHaveBeenCalledTimes(1);
+
+      // Unchecking p-1 narrows unique targets to ['brya-a-userdebug']:
+      // cancels stale listBuilds and reuses the already-resolved cycle branch without re-calling getAndroidBuildBranch.
+      boxes[0].click();
+      fixture.detectChanges();
+      expect(initialBuilds$.observed).toBeFalse();
+      expect(suggestionsSpy.getAndroidBuildBranch).toHaveBeenCalledTimes(1);
+      expect(suggestionsSpy.listBuilds).toHaveBeenCalledWith(
+        'brya',
+        'arsp-27Q1-desktop-release',
+        ['brya-a-userdebug']
+      );
+
+      // Emit narrowed builds and verify Enter with open panel & no active option does not submit.
+      narrowedBuilds$.next(['15200230', '15200215']);
+      narrowedBuilds$.complete();
+      fixture.detectChanges();
+
+      const osInput = query('run-all-os-build-input') as HTMLInputElement;
+      osInput.focus();
+      osInput.dispatchEvent(new Event('focusin'));
+      fixture.detectChanges();
+      const enterEvt = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      });
+      osInput.dispatchEvent(enterEvt);
+      fixture.detectChanges();
+      expect(enterEvt.defaultPrevented).toBeTrue();
+      expect(dashboardSpy.launchAssignmentPresets).not.toHaveBeenCalled();
+
+      // Reopen panel, pick an option, then verify Reset focus.
+      osInput.focus();
+      osInput.dispatchEvent(new Event('focusin'));
+      fixture.detectChanges();
+      const panelId = osInput.getAttribute('aria-controls');
+      const panel = panelId ? document.getElementById(panelId) : null;
+      const opts = Array.from(
+        (panel ?? document).querySelectorAll<HTMLElement>(
+          '[data-testid="build-suggestion-option"]'
+        )
+      );
+      expect(opts.length).toBe(2);
+      opts[0].click();
+      fixture.detectChanges();
+      expect(api.osBuild()).toBe('15200230');
+
+      const resetBtn = query('run-all-os-build-reset-btn') as HTMLButtonElement;
+      resetBtn.focus();
+      resetBtn.click();
+      fixture.detectChanges();
+      expect(api.osBuild()).toBe('15200215');
+      expect(document.activeElement).toBe(osInput);
     });
   });
 });

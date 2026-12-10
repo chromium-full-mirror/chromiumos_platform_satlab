@@ -26,21 +26,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   color: #1f2328;
 }
 
-.override-icon {
-  color: #e37400;
-}
-
-.override-reset-btn {
-  border: 0;
-  background: transparent;
-  padding: 0 2px;
-  font-family: $font-family;
-  color: #1a73e8;
-  &:hover {
-    text-decoration: underline;
-  }
-}
-
 .warning-box {
   border-radius: 8px;
 }

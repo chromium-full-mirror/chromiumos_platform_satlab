@@ -305,54 +305,40 @@
         </ng-template>
       </ng-container>
 
-      <mat-form-field
+      <app-build-autocomplete-field
+        #osBuildField
         *ngIf="showOsBuildInput; else skipProvisionNoteTpl"
-        appearance="outline"
-        subscriptSizing="dynamic"
-        class="w-full"
-      >
-        <mat-label>OS build</mat-label>
-        <input
-          #osBuildInput
-          matInput
-          name="osBuild"
-          [ngModel]="osBuild()"
-          (ngModelChange)="osBuild.set($event)"
-          [required]="osBuildRequired"
-          placeholder="e.g. 15200215"
-          data-testid="os-build-input"
-        />
-        <mat-hint
-          *ngIf="isOsBuildOverridden(); else defaultOsBuildHintTpl"
-          class="override-hint inline-flex items-center gap-1 tabular-nums"
-          data-testid="os-build-override-cue"
-        >
-          <mat-icon class="link-icon override-icon shrink-0">warning_amber</mat-icon>
-          <span>Overrides cycle build <strong>{{ assignment.osBuild }}</strong></span>
-          <button
-            type="button"
-            class="override-reset-btn ml-1 cursor-pointer text-xs font-medium"
-            (click)="resetOsBuild()"
-            data-testid="os-build-reset-btn"
-          >
-            Reset
-          </button>
-        </mat-hint>
-        <ng-template #defaultOsBuildHintTpl>
-          <mat-hint *ngIf="isLabqual" data-testid="os-build-hint">{{
-            assignment.osBuild
+        label="OS build"
+        inputName="osBuild"
+        placeholder="e.g. 15200215"
+        [value]="osBuild()"
+        (valueChange)="osBuild.set($event)"
+        [required]="osBuildRequired"
+        [cycleBuild]="assignment.osBuild"
+        [overridden]="isOsBuildOverridden()"
+        (resetToCycle)="resetOsBuild()"
+        [defaultHint]="
+          isLabqual
+            ? assignment.osBuild
               ? 'Pre-filled from cycle (' +
                 assignment.osBuild +
                 '). Edit to override, or leave blank to use the cycle build.'
               : 'Optional for LabQual. Leave blank to use Satlab stable OS version.'
-          }}</mat-hint>
-          <mat-hint *ngIf="!isLabqual" data-testid="os-build-hint">{{
-            assignment.osBuild
-              ? 'Pre-filled from cycle (' + assignment.osBuild + '). Edit to override.'
-              : 'Required. Enter the Android Desktop OS build ID.'
-          }}</mat-hint>
-        </ng-template>
-      </mat-form-field>
+            : assignment.osBuild
+            ? 'Pre-filled from cycle (' +
+              assignment.osBuild +
+              '). Edit to override.'
+            : 'Required. Enter the Android Desktop OS build ID.'
+        "
+        [board]="assignment.board"
+        [model]="assignment.model"
+        [targets]="buildTargets.osTargets"
+        inputTestId="os-build-input"
+        hintTestId="os-build-hint"
+        overrideCueTestId="os-build-override-cue"
+        resetBtnTestId="os-build-reset-btn"
+        data-testid="os-build-field"
+      />
 
       <ng-template #skipProvisionNoteTpl>
         <div class="notes-box" data-testid="skip-provision-note">
@@ -361,23 +347,29 @@
         </div>
       </ng-template>
 
-      <mat-form-field *ngIf="showTestBuildInput" appearance="outline" subscriptSizing="dynamic" class="w-full">
-        <mat-label>Test build</mat-label>
-        <input
-          matInput
-          name="testBuild"
-          [ngModel]="testBuild()"
-          (ngModelChange)="testBuild.set($event)"
-          [required]="testBuildRequired"
-          placeholder="Android build ID or Google Drive file ID"
-          data-testid="test-build-input"
-        />
-        <mat-hint>{{
+      <app-build-autocomplete-field
+        *ngIf="showTestBuildInput"
+        label="Test build"
+        inputName="testBuild"
+        placeholder="Android build ID or Google Drive file ID"
+        [value]="testBuild()"
+        (valueChange)="testBuild.set($event)"
+        [required]="testBuildRequired"
+        [defaultHint]="
           testBuildRequired
             ? 'Required because this preset skips provisioning without a test branch.'
             : 'Optional override for devices or branches without a pinned test build.'
-        }}</mat-hint>
-      </mat-form-field>
+        "
+        [board]="assignment.board"
+        [model]="assignment.model"
+        [targets]="buildTargets.testTargets"
+        [fixedBranch]="buildTargets.testBranch"
+        [allowBranchSwitch]="!buildTargets.testBranch"
+        [branchLookupTargets]="buildTargets.testBranchProducts"
+        [autoOpenBranchPicker]="testBuildRequired"
+        inputTestId="test-build-input"
+        data-testid="test-build-field"
+      />
 
       <div *ngIf="requiresSupplementalConfirm()" class="warning-box" data-testid="supplemental-box">
         <mat-checkbox

@@ -18,6 +18,7 @@ import {
   IPresetView,
   PresetTab,
 } from '../../models/presets';
+import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {
   COPY_FEEDBACK_MS,
@@ -147,17 +148,31 @@ interface IDialogInternals {
 
 describe('LaunchPresetDialogComponent', () => {
   let dashboardSpy: jasmine.SpyObj<PresetsDashboardService>;
+  let suggestionsSpy: jasmine.SpyObj<PresetBuildSuggestionsService>;
   let clipboardSpy: jasmine.SpyObj<Clipboard>;
   let dialogRefStub: {disableClose: boolean; close: jasmine.Spy};
 
   function createDialogSync(
     data: Partial<ILaunchPresetDialogData> = {},
-    options: {withDialogRef?: boolean} = {}
+    options: {
+      withDialogRef?: boolean;
+      configureSuggestions?: (
+        spy: jasmine.SpyObj<PresetBuildSuggestionsService>
+      ) => void;
+    } = {}
   ): ComponentFixture<LaunchPresetDialogComponent> {
     dashboardSpy = jasmine.createSpyObj<PresetsDashboardService>(
       'PresetsDashboardService',
       ['launchPreset', 'launchPresetSequentially']
     );
+    suggestionsSpy = jasmine.createSpyObj<PresetBuildSuggestionsService>(
+      'PresetBuildSuggestionsService',
+      ['getAndroidBuildBranch', 'listBranches', 'listBuilds']
+    );
+    suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
+    suggestionsSpy.listBranches.and.returnValue(of([]));
+    suggestionsSpy.listBuilds.and.returnValue(of([]));
+    options.configureSuggestions?.(suggestionsSpy);
     clipboardSpy = jasmine.createSpyObj<Clipboard>('Clipboard', ['copy']);
     dialogRefStub = {
       disableClose: false,
@@ -177,6 +192,7 @@ describe('LaunchPresetDialogComponent', () => {
         provideRouter([]),
         {provide: MAT_DIALOG_DATA, useValue: fullData},
         {provide: PresetsDashboardService, useValue: dashboardSpy},
+        {provide: PresetBuildSuggestionsService, useValue: suggestionsSpy},
         {provide: Clipboard, useValue: clipboardSpy},
         ...(options.withDialogRef === false
           ? []
@@ -195,7 +211,12 @@ describe('LaunchPresetDialogComponent', () => {
    */
   async function createDialog(
     data: Partial<ILaunchPresetDialogData> = {},
-    options: {withDialogRef?: boolean} = {}
+    options: {
+      withDialogRef?: boolean;
+      configureSuggestions?: (
+        spy: jasmine.SpyObj<PresetBuildSuggestionsService>
+      ) => void;
+    } = {}
   ): Promise<ComponentFixture<LaunchPresetDialogComponent>> {
     const fixture = createDialogSync(data, options);
     await fixture.whenStable();
@@ -1831,5 +1852,210 @@ describe('LaunchPresetDialogComponent', () => {
       expect(api.copyResetTimer).toBeNull();
       expect(api.copiedCli()).toBeFalse();
     }));
+  });
+
+  describe('build suggestions autocomplete', () => {
+    it('loads OS build suggestions, preserves U9 reset focus, and never blocks launch while loading', async () => {
+      const pendingBuilds$ = new Subject<string[]>();
+      const fixture = await createDialog(
+        {
+          preset: makePreset({
+            osTarget: 'brya-trunk_staging-userdebug',
+            testBuild: 'NONE',
+          }),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.getAndroidBuildBranch.and.returnValue(
+              of('arsp-27Q1-desktop-release')
+            );
+            spy.listBuilds.and.returnValue(pendingBuilds$.asObservable());
+          },
+        }
+      );
+
+      expect(suggestionsSpy.getAndroidBuildBranch).toHaveBeenCalledWith(
+        '15200215',
+        'brya-trunk_staging-userdebug'
+      );
+      expect(suggestionsSpy.listBuilds).toHaveBeenCalledWith(
+        'brya',
+        'arsp-27Q1-desktop-release',
+        ['brya-trunk_staging-userdebug']
+      );
+      // Launch remains enabled while builds are still loading.
+      expect(submitBtn(fixture).disabled).toBeFalse();
+
+      pendingBuilds$.next(['15200225', '15200215', '15200200']);
+      pendingBuilds$.complete();
+      fixture.detectChanges();
+
+      const osInput = query<HTMLInputElement>(fixture, 'os-build-input')!;
+      osInput.focus();
+      osInput.dispatchEvent(new Event('focusin'));
+      fixture.detectChanges();
+      const panelId = osInput.getAttribute('aria-controls');
+      const panel = panelId ? document.getElementById(panelId) : null;
+      const options = Array.from(
+        (panel ?? document).querySelectorAll<HTMLElement>(
+          '[data-testid="build-suggestion-option"]'
+        )
+      );
+      expect(options.length).toBe(3);
+      expect(options[1].textContent).toContain('(cycle)');
+
+      // Pick another build -> override cue appears; Reset restores & focuses input.
+      options[0].click();
+      fixture.detectChanges();
+      expect(internals(fixture).osBuild()).toBe('15200225');
+      expect(query(fixture, 'os-build-override-cue')).not.toBeNull();
+
+      const resetBtn = query<HTMLButtonElement>(fixture, 'os-build-reset-btn')!;
+      resetBtn.focus();
+      resetBtn.click();
+      fixture.detectChanges();
+      expect(internals(fixture).osBuild()).toBe('15200215');
+      expect(document.activeElement).toBe(osInput);
+    });
+
+    it('loads test build suggestions from fixed testBranch and testTarget without a branch switcher', async () => {
+      const fixture = await createDialog(
+        {
+          preset: makePreset({
+            requiresOsBuild: false,
+            osTarget: '',
+            testBuild: 'REQUIRED',
+            testBranch: 'git_main-cts',
+            testTarget: 'test_suites_x86_64',
+          }),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.listBuilds.and.returnValue(of(['99887766', '99887755']));
+          },
+        }
+      );
+
+      expect(suggestionsSpy.getAndroidBuildBranch).not.toHaveBeenCalled();
+      expect(suggestionsSpy.listBranches).not.toHaveBeenCalled();
+      expect(suggestionsSpy.listBuilds).toHaveBeenCalledOnceWith(
+        'brya',
+        'git_main-cts',
+        ['test_suites_x86_64']
+      );
+      const testField = query(fixture, 'test-build-field')!;
+      expect(testField.textContent).toContain('Recent builds on git_main-cts');
+      expect(
+        testField.querySelector('[data-testid="toggle-branch-picker-btn"]')
+      ).toBeNull();
+
+      // Pasting an arbitrary Drive file ID remains 100% submittable.
+      typeInto(fixture, 'test-build-input', '1AbCdEfGhIjKlMnOpQrStUvWxYz');
+      expect(submitBtn(fixture).disabled).toBeFalse();
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      submitBtn(fixture).click();
+      expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
+        jasmine.objectContaining({testBuild: '1AbCdEfGhIjKlMnOpQrStUvWxYz'})
+      );
+    });
+
+    it('auto-opens branch browsing for REQUIRED testTarget without testBranch and keeps OPTIONAL compact', async () => {
+      const reqFixture = await createDialog(
+        {
+          preset: makePreset({
+            requiresOsBuild: false,
+            osTarget: '',
+            testBuild: 'REQUIRED',
+            testBranch: '',
+            testTarget: 'test_suites_x86_64-trunk_staging',
+          }),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.listBranches.and.returnValue(of(['git_main-cts']));
+          },
+        }
+      );
+
+      expect(suggestionsSpy.listBranches).toHaveBeenCalledOnceWith([
+        'aosp_x86_64',
+        'test_suites_x86_64',
+      ]);
+      const reqField = query(reqFixture, 'test-build-field')!;
+      expect(
+        reqField.querySelector('[data-testid="branch-picker"]')
+      ).not.toBeNull();
+
+      TestBed.resetTestingModule();
+      const optFixture = await createDialog(
+        {
+          preset: makePreset({
+            requiresOsBuild: true,
+            osTarget: '',
+            testBuild: 'OPTIONAL',
+            testBranch: '',
+            testTarget: 'test_suites_x86_64',
+          }),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.listBranches.and.returnValue(of(['git_main-cts']));
+          },
+        }
+      );
+
+      expect(suggestionsSpy.listBranches).not.toHaveBeenCalled();
+      const optField = query(optFixture, 'test-build-field')!;
+      expect(
+        optField.querySelector('[data-testid="branch-picker"]')
+      ).toBeNull();
+      optField
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="toggle-branch-picker-btn"]'
+        )!
+        .click();
+      optFixture.detectChanges();
+      expect(suggestionsSpy.listBranches).toHaveBeenCalledOnceWith([
+        'aosp_x86_64',
+        'test_suites_x86_64',
+      ]);
+    });
+
+    it('does not prematurely submit LaunchPreset on Enter while OS autocomplete is open without active option', async () => {
+      const fixture = await createDialog(
+        {
+          preset: makePreset({
+            osTarget: 'brya-trunk_staging-userdebug',
+            testBuild: 'NONE',
+          }),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.getAndroidBuildBranch.and.returnValue(of('arsp-27Q1'));
+            spy.listBuilds.and.returnValue(of(['15200248', '15200215']));
+          },
+        }
+      );
+
+      const osInput = query<HTMLInputElement>(fixture, 'os-build-input')!;
+      osInput.focus();
+      osInput.dispatchEvent(new Event('focusin'));
+      typeInto(fixture, 'os-build-input', '00248');
+      const enterEvt = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      });
+      osInput.dispatchEvent(enterEvt);
+      fixture.detectChanges();
+
+      expect(enterEvt.defaultPrevented).toBeTrue();
+      expect(dashboardSpy.launchPreset).not.toHaveBeenCalled();
+    });
   });
 });
