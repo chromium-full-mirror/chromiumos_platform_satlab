@@ -58,25 +58,27 @@ RUN apk add --no-cache --upgrade \
     openssh-client \
     openssl-dev \
     py3-setuptools \
-    py-pip \
+    py3-pip \
     python3 \
     python3-dev \
     usbutils \
-    zlib-dev && \
-    pip3 install --no-cache-dir --require-hashes -r pip_upgrade_requirements.txt && \
+    zlib-dev \
+    && pip3 install --no-cache-dir --require-hashes -r pip_upgrade_requirements.txt && \
     pip3 install --no-cache-dir --require-hashes -r requirements.txt && \
     pip install --no-deps --no-index *.whl && \
-    rm -rf /install && \
-    apk del \
+    rm -rf /install \
+    && apk del \
     alpine-sdk \
     cmake \
     gcc \
     libffi-dev \
     linux-headers \
     openssl-dev \
+    py3-pip \
     py3-setuptools \
     python3-dev \
-    zlib-dev
+    zlib-dev \
+    && rm -rf /usr/lib/python*/ensurepip/_bundled/*.whl
 
 RUN echo "chown \"\$USER_NAME\":\"\$USER_NAME\" /home/\"\$USER_NAME\"" >> /etc/cont-init.d/10-adduser
 RUN echo "export HOME=/home/\"\$USER_NAME\"" >> /etc/cont-init.d/10-adduser
@@ -91,7 +93,7 @@ WORKDIR /etc/services.d/fix_ping
 COPY dockerfiles/satlab_remote_access/fix_ping.run ./run
 
 COPY --chmod=755 tools/reboot \
-     tools/factory_reset /usr/local/bin/
+    tools/factory_reset /usr/local/bin/
 
 ###########################################################
 
