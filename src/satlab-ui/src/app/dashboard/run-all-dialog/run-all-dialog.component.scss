@@ -47,9 +47,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   color: #202124;
   overflow-wrap: anywhere;
 }
-.runnable-version {
-  color: #5f6368;
-}
 .excluded-counts {
   color: #3c4043;
 }
@@ -124,9 +121,5 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
 .mono-token {
   font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   background: rgba(165, 14, 14, 0.08);
-  overflow-wrap: anywhere;
-}
-
-.unsafe-link-text {
   overflow-wrap: anywhere;
 }

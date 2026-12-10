@@ -1,12 +1,13 @@
 import {
-  extractPresetErrorMessage,
+  extractFriendlyError,
   formatDeviceKey,
   getBulkSkipReason,
   getNonLaunchableReason,
   IAssignmentView,
   IPresetView,
   isBulkLaunchable,
-  isSupplementalConfirmationError,
+  NOT_LAUNCHABLE_REASON,
+  toFailedDutProgress,
   toSafeHttpsUrl,
 } from './presets';
 
@@ -130,7 +131,7 @@ describe('presets models & helpers', () => {
       });
       expect(isBulkLaunchable(preset)).toBeFalse();
       expect(getBulkSkipReason(preset)).toBe(
-        'Not launchable on this Satlab version or assignment state'
+        "Can't be launched from this dashboard"
       );
     });
 
@@ -142,114 +143,123 @@ describe('presets models & helpers', () => {
       });
       expect(isBulkLaunchable(preset)).toBeFalse();
       expect(getBulkSkipReason(preset)).toBe(
-        'LabQual requires selecting DUTs individually'
+        'LabQual needs DUTs selected individually'
       );
     });
 
     it('skips single-DUT presets and reports single-DUT before test build', () => {
       const preset = makePreset({singleDut: true, testBuild: 'REQUIRED'});
       expect(isBulkLaunchable(preset)).toBeFalse();
-      expect(getBulkSkipReason(preset)).toBe(
-        'Single-DUT preset requires selecting a DUT individually'
-      );
+      expect(getBulkSkipReason(preset)).toBe('Runs on a single selected DUT');
     });
 
     it('skips presets requiring a test build', () => {
       const preset = makePreset({testBuild: 'REQUIRED'});
       expect(isBulkLaunchable(preset)).toBeFalse();
-      expect(getBulkSkipReason(preset)).toBe(
-        'Requires a test build ID at launch'
-      );
+      expect(getBulkSkipReason(preset)).toBe('Requires a test build ID');
     });
   });
 
   describe('getNonLaunchableReason', () => {
-    it('explains UPCOMING assignments regardless of preset tab', () => {
+    it('keeps the defensive UPCOMING guard with partner copy', () => {
       expect(getNonLaunchableReason(makeAssignment({state: 'UPCOMING'}))).toBe(
         "This checklist isn't active yet."
       );
     });
 
-    it('falls back to UNKNOWN for an empty assignment state', () => {
-      expect(getNonLaunchableReason(makeAssignment({state: ''}))).toBe(
-        "This checklist can't be launched right now."
-      );
-    });
-
-    it('names unrecognized assignment states verbatim (case-sensitive)', () => {
-      expect(getNonLaunchableReason(makeAssignment({state: 'ARCHIVED'}))).toBe(
-        "This checklist can't be launched right now."
-      );
-      expect(getNonLaunchableReason(makeAssignment({state: 'active'}))).toBe(
-        "This checklist can't be launched right now."
-      );
-    });
-
-    it('gives one generic reason on ACTIVE and COMPLETED assignments', () => {
-      for (const state of ['ACTIVE', 'COMPLETED']) {
+    it('never puts the raw state of an unknown checklist state in the sentence', () => {
+      for (const state of ['', 'ARCHIVED', 'active', 'upcoming']) {
         const reason = getNonLaunchableReason(makeAssignment({state}));
         expect(reason)
           .withContext(state)
-          .toBe(
-            "Can't be launched from this dashboard. Contact your Google " +
-              'support team if you need to run it.'
-          );
-        expect(reason).not.toContain('flags');
+          .toBe("This checklist can't be launched right now.");
       }
     });
-  });
 
-  describe('isSupplementalConfirmationError', () => {
-    it('matches supplemental confirmation error messages case-insensitively', () => {
-      expect(
-        isSupplementalConfirmationError({
-          message:
-            'Supplemental Confirmation Required for completed assignment',
-        })
-      ).toBeTrue();
-      expect(
-        isSupplementalConfirmationError(
-          new Error('supplemental confirmation required')
-        )
-      ).toBeTrue();
-    });
-
-    it('returns false for non-matching errors and non-objects', () => {
-      expect(isSupplementalConfirmationError(null)).toBeFalse();
-      expect(isSupplementalConfirmationError('string')).toBeFalse();
-      expect(isSupplementalConfirmationError({})).toBeFalse();
-      expect(
-        isSupplementalConfirmationError({message: 'pool is required'})
-      ).toBeFalse();
+    it('gives one generic reason on ACTIVE and COMPLETED checklists without telling partners to update Satlab', () => {
+      expect(NOT_LAUNCHABLE_REASON).toBe(
+        "Can't be launched from this dashboard. Contact your Google " +
+          'support team if you need to run it.'
+      );
+      for (const state of ['ACTIVE', 'COMPLETED']) {
+        expect(getNonLaunchableReason(makeAssignment({state})))
+          .withContext(state)
+          .toBe(NOT_LAUNCHABLE_REASON);
+      }
+      expect(NOT_LAUNCHABLE_REASON).not.toContain('Update Satlab');
     });
   });
 
-  describe('extractPresetErrorMessage', () => {
-    it('maps UNIMPLEMENTED and DEADLINE_EXCEEDED and falls back safely', () => {
+  describe('toFailedDutProgress', () => {
+    const supplemental = {
+      code: 9,
+      message: 'supplemental confirmation required for completed assignment',
+    };
+
+    it('keeps the raw message as errorDetail and shows a friendly summary', () => {
+      const raw =
+        'rpc error: code = Internal desc = stage firmware: gs://bucket/fw.bin';
+      expect(toFailedDutProgress('dut-1', {code: 13, message: raw})).toEqual({
+        dutHostname: 'dut-1',
+        state: 'failed',
+        error: "Couldn't launch on this DUT. See Technical details.",
+        errorDetail: raw,
+      });
+    });
+
+    it('shows a short, plain server message as a sentence', () => {
       expect(
-        extractPresetErrorMessage({code: 12, message: 'x'}, 'fallback')
-      ).toContain('Satlab RPC server update required');
-      expect(
-        extractPresetErrorMessage({code: 4, message: 'x'}, 'fallback')
-      ).toContain('View jobs');
-      expect(
-        extractPresetErrorMessage(
-          {code: 4, message: 'x'},
-          'fallback',
-          'Custom timeout'
-        )
-      ).toBe('Custom timeout');
-      expect(
-        extractPresetErrorMessage(
-          {code: 3, message: '  bad pool  '},
-          'fallback'
-        )
-      ).toBe('bad pool');
-      expect(
-        extractPresetErrorMessage({code: 3, message: '   '}, 'fallback')
-      ).toBe('fallback');
-      expect(extractPresetErrorMessage({}, 'fallback')).toBe('fallback');
-      expect(extractPresetErrorMessage(null, 'fallback')).toBe('fallback');
+        toFailedDutProgress('dut-2', {code: 3, message: ' bad hostname '})
+      ).toEqual({
+        dutHostname: 'dut-2',
+        state: 'failed',
+        error: 'Bad hostname.',
+        errorDetail: 'bad hostname',
+      });
+    });
+
+    it('omits errorDetail when the error carries no message', () => {
+      const row = toFailedDutProgress('dut-3', null);
+      expect(row).toEqual({
+        dutHostname: 'dut-3',
+        state: 'failed',
+        error: "Couldn't launch on this DUT.",
+      });
+      expect('errorDetail' in row).toBeFalse();
+    });
+
+    it('flags an unconfirmed extra run instead of reporting a failure, without a raw error', () => {
+      for (const row of [
+        toFailedDutProgress('dut-4', supplemental),
+        toFailedDutProgress('dut-4', supplemental, false),
+      ]) {
+        expect(row).toEqual({
+          dutHostname: 'dut-4',
+          state: 'failed',
+          error: 'Extra run needs confirmation.',
+          supplementalRequired: true,
+        });
+        expect('errorDetail' in row).toBeFalse();
+      }
+    });
+
+    it('treats the same answer after confirmation as an ordinary opaque failure', () => {
+      const row = toFailedDutProgress('dut-5', supplemental, true);
+      expect(row).toEqual({
+        dutHostname: 'dut-5',
+        state: 'failed',
+        error: "Couldn't launch on this DUT. See Technical details.",
+        errorDetail: supplemental.message,
+      });
+      expect('supplementalRequired' in row).toBeFalse();
+      expect(row.error?.toLowerCase()).not.toContain('supplemental');
+    });
+  });
+
+  it('re-exports the error helpers of preset-errors', () => {
+    expect(extractFriendlyError(null, 'fallback')).toEqual({
+      summary: 'fallback',
+      detail: '',
     });
   });
 });

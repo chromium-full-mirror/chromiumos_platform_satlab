@@ -2,10 +2,10 @@ import {
   DUT_LAUNCH_FALLBACK_ERROR,
   extractFriendlyError,
   EXTRA_RUN_UNCONFIRMED_ERROR,
-  isSupplementalConfirmationError as isSuppErr,
+  isSupplementalConfirmationError,
 } from './preset-errors';
 
-export {extractFriendlyError, IFriendlyError} from './preset-errors';
+export * from './preset-errors';
 
 export type PresetTab =
   | 'SUITE'
@@ -153,16 +153,16 @@ export function isBulkLaunchable(preset: IPresetView): boolean {
  */
 export function getBulkSkipReason(preset: IPresetView): string | null {
   if (!preset.launchable) {
-    return 'Not launchable on this Satlab version or assignment state';
+    return "Can't be launched from this dashboard";
   }
   if (preset.tab === 'LABQUAL') {
-    return 'LabQual requires selecting DUTs individually';
+    return 'LabQual needs DUTs selected individually';
   }
   if (preset.singleDut) {
-    return 'Single-DUT preset requires selecting a DUT individually';
+    return 'Runs on a single selected DUT';
   }
   if (preset.testBuild === 'REQUIRED') {
-    return 'Requires a test build ID at launch';
+    return 'Requires a test build ID';
   }
   return null;
 }
@@ -174,85 +174,37 @@ export const NOT_LAUNCHABLE_REASON =
 
 /**
  * Explains why a preset of `assignment` that is not launchable cannot be
- * launched: because of the checklist'''s state, or else for the generic reason.
+ * launched: because of the checklist's state, or else for the generic reason.
  */
 export function getNonLaunchableReason(assignment: IAssignmentView): string {
+  // The page never renders UPCOMING checklists; this guards the server
+  // contract in case one reaches a card anyway.
   if (assignment.state === 'UPCOMING') {
     return "This checklist isn't active yet.";
   }
   if (assignment.state !== 'ACTIVE' && assignment.state !== 'COMPLETED') {
     return "This checklist can't be launched right now.";
   }
+  // The server derives `launchable` from several checks (runner and OS type,
+  // flag policy, DUT selection) that are not individually exposed, so do not
+  // guess which one failed.
   return NOT_LAUNCHABLE_REASON;
 }
 
-/** gRPC status code DEADLINE_EXCEEDED. */
-export const GRPC_DEADLINE_EXCEEDED = 4;
-
-/** gRPC status code UNIMPLEMENTED. */
-export const GRPC_UNIMPLEMENTED = 12;
-
-/** Shown when the Satlab RPC server predates the presets dashboard RPCs. */
-export const UNIMPLEMENTED_ERROR_MESSAGE =
-  'Satlab RPC server update required: this Satlab version does not support ' +
-  'checklist presets yet. Update Satlab and try again.';
-
-/** Default timeout message for launch RPCs, which may outlive the deadline. */
-export const LAUNCH_TIMEOUT_ERROR_MESSAGE =
-  'Request timed out. Jobs may still be launching \u2014 check View jobs.';
-
 /**
- * Returns true when a launch RPC failed because the assignment became
- * COMPLETED and the server now requires supplemental-run confirmation.
- */
-export function isSupplementalConfirmationError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') {
-    return false;
-  }
-  const message = (err as {message?: unknown}).message;
-  return (
-    typeof message === 'string' &&
-    /supplemental confirmation required/i.test(message)
-  );
-}
-
-/**
- * Converts a preset RPC error into a concise user-facing message.
- *
- * Maps gRPC UNIMPLEMENTED to an "update Satlab" message and DEADLINE_EXCEEDED
- * to `timeoutMessage`; otherwise returns the trimmed error message, or
- * `fallback` when none is available.
- */
-export function extractPresetErrorMessage(
-  err: unknown,
-  fallback: string,
-  timeoutMessage: string = LAUNCH_TIMEOUT_ERROR_MESSAGE
-): string {
-  if (!err || typeof err !== 'object') {
-    return fallback;
-  }
-  const {code, message} = err as {code?: unknown; message?: unknown};
-  if (code === GRPC_UNIMPLEMENTED) {
-    return UNIMPLEMENTED_ERROR_MESSAGE;
-  }
-  if (code === GRPC_DEADLINE_EXCEEDED) {
-    return timeoutMessage;
-  }
-  const msg = typeof message === 'string' ? message.trim() : '';
-  return msg || fallback;
-}
-
-/**
- * Builds the failed/unconfirmed DUT progress row from a LaunchPreset error.
- * After the partner has already confirmed an extra run, a repeated
- * supplemental error is treated as an ordinary opaque failure.
+ * Builds the row of a DUT whose launch call failed. A launch refused for lack
+ * of extra-run confirmation is not a failure: the row is flagged
+ * `supplementalRequired`, worded as such and carries no raw error. Once the
+ * user has confirmed (`alreadyConfirmed`), the same answer is an ordinary
+ * failure: a partner-facing summary in `error` and the raw message in
+ * `errorDetail` (omitted when there is none).
  */
 export function toFailedDutProgress(
   dutHostname: string,
   err: unknown,
   alreadyConfirmed = false
 ): IDutLaunchProgress {
-  if (!alreadyConfirmed && isSuppErr(err)) {
+  if (!alreadyConfirmed && isSupplementalConfirmationError(err)) {
     return {
       dutHostname,
       state: 'failed',
