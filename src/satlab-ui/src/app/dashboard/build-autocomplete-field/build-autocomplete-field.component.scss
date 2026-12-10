@@ -1,0 +1,60 @@
+$font-family: Roboto, 'Helvetica Neue', sans-serif;
+
+:host {
+  display: block;
+  min-width: 0;
+  font-family: $font-family;
+}
+
+.field-icon {
+  font-size: 15px;
+  width: 15px;
+  height: 15px;
+  line-height: 15px;
+}
+
+.override-hint {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.override-icon {
+  color: #e37400;
+}
+
+.field-link-btn {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  padding: 0;
+  font-family: $font-family;
+  color: #1a73e8;
+  &:hover {
+    text-decoration: underline;
+  }
+  &:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 2px;
+  }
+}
+
+.suggestions-meta {
+  color: #5f6368;
+  line-height: 1.4;
+}
+
+.suggestions-caption {
+  overflow-wrap: anywhere;
+}
+
+.branch-name {
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: #3c4043;
+  overflow-wrap: anywhere;
+}
+
+.field-spinner {
+  display: inline-block;
+}

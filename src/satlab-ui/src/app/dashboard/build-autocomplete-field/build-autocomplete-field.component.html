@@ -1,0 +1,204 @@
+<div class="build-field flex min-w-0 flex-col gap-1.5">
+  <mat-form-field
+    appearance="outline"
+    subscriptSizing="dynamic"
+    class="w-full"
+  >
+    <mat-label>{{ label }}</mat-label>
+    <input
+      #buildInput
+      #buildTrigger="matAutocompleteTrigger"
+      matInput
+      autocomplete="off"
+      [name]="inputName"
+      [value]="valueSig()"
+      (input)="onInput($event)"
+      (keydown.enter)="onEnterKey($event, buildTrigger)"
+      [required]="required"
+      [placeholder]="placeholder"
+      [matAutocomplete]="buildAuto"
+      [matAutocompleteDisabled]="!state().enabled"
+      [attr.data-testid]="inputTestId || null"
+    />
+    <mat-spinner
+      *ngIf="state().loadingBuilds || state().resolvingBranch"
+      matSuffix
+      diameter="16"
+      class="field-spinner mr-2"
+      aria-label="Loading recent builds"
+      data-testid="build-suggestions-spinner"
+    ></mat-spinner>
+    <mat-autocomplete
+      #buildAuto="matAutocomplete"
+      class="dashboard-select-panel build-autocomplete-panel"
+      (optionSelected)="onOptionSelected($event)"
+    >
+      <mat-option
+        *ngFor="let build of filteredBuilds(); trackBy: trackValue"
+        [value]="build"
+        data-testid="build-suggestion-option"
+      >
+        <span class="build-option-row">
+          <span class="build-option-id">{{ build }}</span>
+          <span
+            *ngIf="isCycleBuild(build)"
+            class="build-cycle-tag"
+            data-testid="build-cycle-tag"
+            >(cycle)</span
+          >
+        </span>
+      </mat-option>
+    </mat-autocomplete>
+
+    <mat-hint
+      *ngIf="overridden && trimmedCycleBuild(); else defaultHintTpl"
+      class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
+      [attr.data-testid]="overrideCueTestId || null"
+    >
+      <mat-icon class="field-icon override-icon shrink-0">warning_amber</mat-icon>
+      <span>Overrides cycle build <strong>{{ trimmedCycleBuild() }}</strong></span>
+      <button
+        type="button"
+        class="field-link-btn cursor-pointer text-xs font-medium"
+        (click)="resetToCycle.emit()"
+        [attr.data-testid]="resetBtnTestId || null"
+      >
+        Reset
+      </button>
+    </mat-hint>
+    <ng-template #defaultHintTpl>
+      <mat-hint
+        *ngIf="defaultHint"
+        [attr.data-testid]="hintTestId || null"
+      >{{ defaultHint }}</mat-hint>
+    </ng-template>
+  </mat-form-field>
+
+  <div
+    *ngIf="state().enabled"
+    class="suggestions-meta flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 text-xs"
+    data-testid="build-suggestions-meta"
+  >
+    <span
+      class="suggestions-caption min-w-0"
+      aria-live="polite"
+      [title]="state().activeBranch || null"
+      data-testid="build-suggestions-caption"
+    >
+      <ng-container *ngIf="state().activeBranch; else noBranchCaptionTpl">
+        <ng-container
+          *ngIf="state().loadingBuilds; else branchLoadedCaptionTpl"
+        >
+          Loading recent builds on
+          <span class="branch-name">{{ state().activeBranch }}</span>...
+        </ng-container>
+        <ng-template #branchLoadedCaptionTpl>
+          <ng-container
+            *ngIf="state().buildsError; else buildsReadyCaptionTpl"
+          >
+            Couldn't load builds on
+            <span class="branch-name">{{ state().activeBranch }}</span>. Type a
+            build ID above.
+            <button
+              type="button"
+              class="field-link-btn ml-1 cursor-pointer text-xs font-medium"
+              (click)="retryBuilds()"
+              data-testid="retry-builds-btn"
+            >
+              Retry
+            </button>
+          </ng-container>
+          <ng-template #buildsReadyCaptionTpl>
+            <ng-container
+              *ngIf="state().builds.length > 0; else emptyBuildsCaptionTpl"
+            >
+              Recent builds on
+              <span class="branch-name">{{ state().activeBranch }}</span>
+            </ng-container>
+            <ng-template #emptyBuildsCaptionTpl>
+              No recent builds found on
+              <span class="branch-name">{{ state().activeBranch }}</span>. Type
+              a build ID above.
+            </ng-template>
+          </ng-template>
+        </ng-template>
+      </ng-container>
+      <ng-template #noBranchCaptionTpl>
+        <ng-container *ngIf="state().resolvingBranch; else fallbackCaptionTpl">
+          Finding branch for cycle build...
+        </ng-container>
+        <ng-template #fallbackCaptionTpl>{{ noBranchCaption() }}</ng-template>
+      </ng-template>
+    </span>
+
+    <button
+      *ngIf="state().canSwitchBranch"
+      type="button"
+      class="field-link-btn shrink-0 cursor-pointer text-xs font-medium"
+      [attr.aria-expanded]="state().branchPickerOpen"
+      [attr.aria-controls]="state().branchPickerOpen ? branchPickerId : null"
+      (click)="toggleBranchPicker()"
+      data-testid="toggle-branch-picker-btn"
+    >
+      {{ branchToggleLabel() }}
+    </button>
+  </div>
+
+  <div
+    *ngIf="state().enabled && state().canSwitchBranch && state().branchPickerOpen"
+    [id]="branchPickerId"
+    class="branch-picker min-w-0 pt-2"
+    data-testid="branch-picker"
+  >
+    <mat-form-field
+      appearance="outline"
+      subscriptSizing="dynamic"
+      class="w-full"
+    >
+      <mat-label>Browse builds by branch</mat-label>
+      <mat-select
+        [value]="state().activeBranch"
+        [disabled]="state().loadingBranches || branchOptions().length === 0"
+        (selectionChange)="onBranchSelected($event.value)"
+        placeholder="Select a branch"
+        panelClass="dashboard-select-panel build-branch-select-panel"
+        data-testid="branch-select"
+      >
+        <mat-option
+          *ngFor="let branch of branchOptions(); trackBy: trackValue"
+          [value]="branch"
+          [title]="branch"
+          data-testid="branch-option"
+        >
+          {{ branch }}
+        </mat-option>
+      </mat-select>
+      <mat-spinner
+        *ngIf="state().loadingBranches"
+        matSuffix
+        diameter="14"
+        class="field-spinner mr-2"
+        aria-label="Loading branches"
+        data-testid="branch-loading-spinner"
+      ></mat-spinner>
+      <mat-hint
+        *ngIf="state().branchesError"
+        aria-live="polite"
+        data-testid="branch-error-hint"
+      >
+        Couldn't load branches. You can still enter a build ID manually.
+      </mat-hint>
+      <mat-hint
+        *ngIf="
+          !state().branchesError &&
+          !state().loadingBranches &&
+          branchOptions().length === 0
+        "
+        aria-live="polite"
+        data-testid="branch-empty-hint"
+      >
+        No branches found. Enter a build ID manually.
+      </mat-hint>
+    </mat-form-field>
+  </div>
+</div>
