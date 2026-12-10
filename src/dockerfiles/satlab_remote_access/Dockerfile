@@ -57,16 +57,17 @@ RUN apk add --no-cache --upgrade \
     linux-headers \
     openssh-client \
     openssl-dev \
-    py3-setuptools \
-    py3-pip \
     python3 \
     python3-dev \
     usbutils \
     zlib-dev \
-    && pip3 install --no-cache-dir --require-hashes -r pip_upgrade_requirements.txt && \
-    pip3 install --no-cache-dir --require-hashes -r requirements.txt && \
-    pip install --no-deps --no-index *.whl && \
-    rm -rf /install \
+    && python3 -m ensurepip \
+    && pip3 install --no-cache-dir --require-hashes -r pip_upgrade_requirements.txt \
+    && pip3 install --no-cache-dir --require-hashes -r requirements.txt \
+    && pip3 install --no-deps --no-index *.whl \
+    && rm -rf /install \
+    && python3 -m pip uninstall -y pip setuptools \
+    && rm -rf /usr/lib/python*/ensurepip/_bundled/*.whl \
     && apk del \
     alpine-sdk \
     cmake \
@@ -74,11 +75,8 @@ RUN apk add --no-cache --upgrade \
     libffi-dev \
     linux-headers \
     openssl-dev \
-    py3-pip \
-    py3-setuptools \
     python3-dev \
-    zlib-dev \
-    && rm -rf /usr/lib/python*/ensurepip/_bundled/*.whl
+    zlib-dev
 
 RUN echo "chown \"\$USER_NAME\":\"\$USER_NAME\" /home/\"\$USER_NAME\"" >> /etc/cont-init.d/10-adduser
 RUN echo "export HOME=/home/\"\$USER_NAME\"" >> /etc/cont-init.d/10-adduser
