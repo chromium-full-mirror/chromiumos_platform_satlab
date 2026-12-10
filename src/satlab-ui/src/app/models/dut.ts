@@ -28,6 +28,9 @@ export interface IDut {
   // the status from UFS
   status: string;
 
+  // true when Swarming reports BotInfo.BotState.BUSY for this DUT.
+  readonly isBusy?: boolean;
+
   // use this flag in the UI to indicate
   // the dut was deployed and isConnected is false
   // if the dut was deployed before and now is not connected,

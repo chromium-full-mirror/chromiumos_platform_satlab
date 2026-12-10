@@ -1,6 +1,9 @@
 import {TestBed, fakeAsync, tick} from '@angular/core/testing';
 import {SatlabRpcService} from './satlab-rpc.service';
 import {
+  BotInfo,
+  Dut,
+  ListEnrolledDutsResponse,
   StartDeviceAuthResponse,
   PollDeviceAuthResponse,
   GetCloudConfigurationResponse,
@@ -24,6 +27,7 @@ describe('SatlabRpcService', () => {
       'getCloudConfiguration',
       'isAuth',
       'taskBuildLink',
+      'listEnrolledDuts',
       'run',
       'runSuite',
       'runTest',
@@ -251,6 +255,39 @@ describe('SatlabRpcService', () => {
       const runReq = mockClient.run.calls.mostRecent().args[0];
       expect(runReq.getSettings().getMaxRetries()).toBe(3);
       expect(runReq.getSettings().getRetryFailureType()).toBe('all');
+    });
+  });
+
+  describe('listEnrolledDUTs isBusy mapping', () => {
+    it('sets isBusy from BotInfo.BotState.BUSY independently of task_name', async () => {
+      const busyDut = new Dut()
+        .setHostname('dut-busy')
+        .setState('ready')
+        .setBotInfo(
+          new BotInfo()
+            .setBotState(BotInfo.BotState.BUSY)
+            .setTaskName('audit_servo')
+        );
+      const idleDut = new Dut()
+        .setHostname('dut-idle')
+        .setState('ready')
+        .setBotInfo(new BotInfo().setBotState(BotInfo.BotState.IDLE));
+      const noBotDut = new Dut()
+        .setHostname('dut-nobot')
+        .setState('needs_repair');
+
+      mockClient.listEnrolledDuts.and.resolveTo(
+        new ListEnrolledDutsResponse().setDutsList([busyDut, idleDut, noBotDut])
+      );
+
+      const duts = await service.listEnrolledDUTs();
+      expect(duts.map(d => ({h: d.hostname, s: d.status, b: d.isBusy}))).toEqual(
+        [
+          {h: 'dut-busy', s: 'audit_servo', b: true},
+          {h: 'dut-idle', s: 'ready', b: false},
+          {h: 'dut-nobot', s: 'needs_repair', b: false},
+        ]
+      );
     });
   });
 });

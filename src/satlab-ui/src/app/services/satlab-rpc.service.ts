@@ -1697,6 +1697,7 @@ function __toIDut(e: Dut) {
         )
       ),
     status: status,
+    isBusy: e.getBotInfo()?.getBotState() === BotInfo.BotState.BUSY,
     isServoWiredCorrectly:
       e.getServoSerial() !== '' &&
       e.getServoSerial() !== 'NOT DETECTED' &&
