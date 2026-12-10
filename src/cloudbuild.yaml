@@ -439,6 +439,46 @@ steps:
       ]
     waitFor: ['-']
 
+  # Tag newly built public Satlab autopush digests with a unique
+  # `deprecated-public-image-<sha256>` lifecycle tag while keeping the
+  # floating `:autopush` tag intact for dev hosts.
+  - id: tag-autopush-deprecated
+    name: "gcr.io/cloud-builders/docker"
+    entrypoint: "sh"
+    args:
+      - "-eu"
+      - "-c"
+      - |
+        [ "${__LABEL}" = "autopush" ] || exit 0
+        for img in \
+          satlab-compose \
+          satlab-dns \
+          satlab_remote_access \
+          satlab-rpcserver \
+          envoy-proxy \
+          logrotate \
+          protoc \
+          satlab-ui \
+          opentelemetry-collector; do
+          src="${_REGISTRY_URI}/$${img}:${__LABEL}"
+          docker push "$${src}"
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$${src}")"
+          sha="$${digest#*@sha256:}"
+          [ -n "$${sha}" ] && [ "$${sha}" != "$${digest}" ]
+          dst="${_REGISTRY_URI}/$${img}:deprecated-public-image-$${sha}"
+          docker tag "$${src}" "$${dst}" && docker push "$${dst}"
+        done
+    waitFor:
+      - "compose"
+      - "dns"
+      - "satlab-remote-access"
+      - "satlab-rpcserver"
+      - "envoy"
+      - "logrotate"
+      - "protoc"
+      - "satlab-ui"
+      - "validate-opentelemetry-collector-config"
+
 images:
   [
     # Satlab images
