@@ -73,7 +73,11 @@ export interface IDutLaunchProgress {
   readonly dutHostname: string;
   readonly state: DutLaunchState;
   readonly result?: ILaunchPresetResult;
+  /** Partner-facing summary of why the launch on this DUT failed. */
   readonly error?: string;
+  /** Raw error message, shown only in Technical details. */
+  readonly errorDetail?: string;
+  /** The launch was not attempted: the extra run needs confirmation first. */
   readonly supplementalRequired?: boolean;
 }
 

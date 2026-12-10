@@ -1,0 +1,46 @@
+<div *ngIf="rows.length > 0" class="technical-details" data-testid="technical-details">
+  <button
+    type="button"
+    class="details-toggle inline-flex cursor-pointer items-center gap-0.5 text-xs font-medium"
+    [attr.aria-expanded]="expanded()"
+    [attr.aria-controls]="expanded() ? panelId : null"
+    (click)="toggle()"
+    data-testid="technical-details-toggle"
+  >
+    <mat-icon class="details-chevron shrink-0" aria-hidden="true">
+      {{ expanded() ? 'expand_more' : 'chevron_right' }}
+    </mat-icon>
+    <span>Technical details</span>
+  </button>
+
+  <div
+    *ngIf="expanded()"
+    [id]="panelId"
+    class="details-panel mt-2 rounded-lg"
+    data-testid="technical-details-panel"
+  >
+    <dl class="details-list m-0 flex min-w-0 flex-col gap-2">
+      <div
+        *ngFor="let row of rows; trackBy: trackRow"
+        class="details-row flex min-w-0 flex-col gap-0.5"
+        data-testid="technical-details-row"
+      >
+        <dt class="details-label text-[11.5px] font-medium">{{ row.label }}</dt>
+        <dd class="details-value m-0 text-xs" [class.details-mono]="row.mono">{{ row.value }}</dd>
+      </div>
+    </dl>
+    <div class="mt-2 flex items-center justify-end">
+      <button
+        type="button"
+        class="copy-btn inline-flex cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium"
+        [class.copy-btn-copied]="copyState() === 'copied'"
+        [class.copy-btn-failed]="copyState() === 'failed'"
+        (click)="copy()"
+        data-testid="technical-details-copy-btn"
+      >
+        <mat-icon class="copy-icon shrink-0" aria-hidden="true">{{ copyIcons[copyState()] }}</mat-icon>
+        <span aria-live="polite">{{ copyLabels[copyState()] }}</span>
+      </button>
+    </div>
+  </div>
+</div>
