@@ -4,9 +4,12 @@
   >
     <div>
       <h1 class="page-title m-0">Test Execution Dashboard</h1>
-      <p class="page-subtitle mt-1 mb-0">
-        Assigned validation checklists for devices connected to this Satlab
-        host.
+      <p
+        *ngIf="showSubtitle()"
+        class="page-subtitle mt-1 mb-0"
+        data-testid="page-subtitle"
+      >
+        Assigned validation checklists for devices connected to this Satlab.
       </p>
     </div>
 
@@ -42,7 +45,7 @@
     <div class="flex items-center gap-2.5">
       <mat-icon class="banner-icon banner-icon-warning">warning_amber</mat-icon>
       <span>
-        Unable to refresh checklists. Showing saved data<ng-container
+        Couldn't refresh checklists. Showing saved data<ng-container
           *ngIf="lastUpdatedTime() as updated"
         >
           from {{ updated | date : 'MMM d, h:mm a' }}</ng-container
@@ -61,25 +64,27 @@
     </button>
   </div>
 
-  <div
-    *ngIf="errorMessage() && assignments().length > 0"
-    class="banner-error mb-4 flex flex-wrap items-center justify-between gap-3"
-    role="alert"
-    data-testid="error-banner"
-  >
-    <div class="flex items-center gap-2.5">
-      <mat-icon class="banner-icon banner-icon-error">error_outline</mat-icon>
-      <span>{{ errorMessage() }}</span>
-    </div>
-    <button
-      mat-stroked-button
-      type="button"
-      class="banner-retry-error-btn"
-      [disabled]="isLoading()"
-      (click)="refresh(true)"
+  <div *ngIf="errorMessage() && assignments().length > 0" class="mb-4">
+    <div
+      class="banner-error flex flex-wrap items-center justify-between gap-3"
+      role="alert"
+      data-testid="error-banner"
     >
-      Retry
-    </button>
+      <div class="flex items-center gap-2.5">
+        <mat-icon class="banner-icon banner-icon-error">error_outline</mat-icon>
+        <span>{{ refreshFailure() }}</span>
+      </div>
+      <button
+        mat-stroked-button
+        type="button"
+        class="banner-retry-error-btn"
+        [disabled]="isLoading()"
+        (click)="refresh(true)"
+      >
+        Retry
+      </button>
+    </div>
+    <app-technical-details [rows]="errorDetailRows()" />
   </div>
 
   <div
@@ -91,7 +96,7 @@
     <div class="flex items-center gap-2.5">
       <mat-icon class="banner-icon banner-icon-warning">info_outline</mat-icon>
       <span>
-        {{ dutsErr }} DUT readiness and DUT/pool choices may be incomplete.
+        {{ dutsErr }} DUT readiness and launch options may be incomplete.
       </span>
     </div>
     <button
@@ -107,39 +112,10 @@
   </div>
 
   <section
-    class="toolbar-row mb-5 flex flex-wrap items-center justify-between gap-4"
+    *ngIf="deviceOptions().length > 1"
+    class="mb-5 flex flex-wrap items-center justify-end gap-4"
     aria-label="Checklist filters"
   >
-    <div
-      class="state-tabs flex items-center gap-1"
-      role="tablist"
-      aria-label="Checklist state"
-    >
-      <button
-        *ngFor="let tab of stateTabs; let i = index"
-        #stateTabBtn
-        type="button"
-        role="tab"
-        class="state-tab-btn"
-        [id]="'tab-' + tab.state.toLowerCase()"
-        [class.state-tab-active]="selectedTab() === tab.state"
-        [attr.aria-selected]="selectedTab() === tab.state"
-        aria-controls="assignments-tabpanel"
-        [tabindex]="selectedTab() === tab.state ? 0 : -1"
-        [attr.data-testid]="'tab-' + tab.state.toLowerCase()"
-        (click)="selectTab(tab.state)"
-        (keydown)="onTabKeydown($event, i)"
-      >
-        <span>{{ tab.label }}</span>
-        <span
-          class="tab-count"
-          [class.tab-count-active]="selectedTab() === tab.state"
-        >
-          {{ stateCounts()[tab.state] }}
-        </span>
-      </button>
-    </div>
-
     <mat-form-field
       appearance="outline"
       subscriptSizing="dynamic"
@@ -162,83 +138,122 @@
   </section>
 
   <div
-    id="assignments-tabpanel"
-    role="tabpanel"
-    [attr.aria-labelledby]="'tab-' + selectedTab().toLowerCase()"
+    *ngIf="isLoading() && !hasLoaded()"
+    class="loading-state flex flex-col items-center justify-center py-16"
+    data-testid="loading-state"
   >
-    <div
-      *ngIf="isLoading() && !hasLoaded()"
-      class="loading-state flex flex-col items-center justify-center py-16"
-      data-testid="loading-state"
-    >
-      <mat-spinner diameter="36"></mat-spinner>
-      <p class="mt-3 text-sm">Loading assigned checklists...</p>
-    </div>
+    <mat-spinner diameter="36"></mat-spinner>
+    <p class="mt-3 text-sm">Loading checklists...</p>
+  </div>
 
-    <div
-      *ngIf="!isLoading() && assignments().length === 0 && errorMessage()"
-      class="error-state-card px-6 py-12 text-center"
-      role="alert"
-      data-testid="error-state-card"
+  <div
+    *ngIf="!isLoading() && assignments().length === 0 && errorMessage()"
+    class="error-state-card px-6 py-12 text-center"
+    data-testid="error-state-card"
+  >
+    <mat-icon class="error-state-icon">cloud_off</mat-icon>
+    <p class="empty-title mt-2 mb-4" role="alert">{{ errorMessage() }}</p>
+    <button
+      mat-stroked-button
+      type="button"
+      class="refresh-btn"
+      [disabled]="isLoading()"
+      (click)="refresh(true)"
+      data-testid="error-state-retry-btn"
     >
-      <mat-icon class="error-state-icon">cloud_off</mat-icon>
-      <h2 class="empty-title mt-2 mb-0">Unable to load checklists</h2>
-      <p class="empty-desc mt-1 mb-4">{{ errorMessage() }}</p>
-      <button
-        mat-stroked-button
-        type="button"
-        class="refresh-btn"
-        [disabled]="isLoading()"
-        (click)="refresh(true)"
-        data-testid="error-state-retry-btn"
-      >
-        <mat-icon class="btn-icon">refresh</mat-icon>
-        Retry
-      </button>
-    </div>
+      <mat-icon class="btn-icon">refresh</mat-icon>
+      Retry
+    </button>
+    <app-technical-details class="text-left" [rows]="errorDetailRows()" />
+  </div>
 
-    <div
-      *ngIf="hasLoaded() && visibleAssignments().length === 0 && !errorMessage()"
-      class="empty-state px-6 py-12 text-center"
-      data-testid="empty-state"
-    >
-      <mat-icon class="empty-icon">assignment_turned_in</mat-icon>
-      <h2 class="empty-title mt-2 mb-0">
-        <ng-container
-          *ngIf="assignments().length === 0; else filteredEmptyTitle"
-        >
-          No checklists assigned to this Satlab host
-        </ng-container>
-        <ng-template #filteredEmptyTitle>
-          No {{ selectedTab() | lowercase }} checklists
-        </ng-template>
-      </h2>
-      <p class="empty-desc mt-1 mb-0">
-        <ng-container
-          *ngIf="assignments().length === 0; else filteredEmptyDesc"
-        >
-          Checklists assigned to devices enrolled on this host will appear here
-          automatically.
-        </ng-container>
-        <ng-template #filteredEmptyDesc>
-          Switch tabs or clear the device filter to view other assignments.
-        </ng-template>
-      </p>
-    </div>
+  <div
+    *ngIf="hasLoaded() && assignments().length === 0 && !errorMessage()"
+    class="empty-state px-6 py-12 text-center"
+    data-testid="empty-state"
+  >
+    <mat-icon class="empty-icon">assignment_turned_in</mat-icon>
+    <h2 class="empty-title mt-2 mb-0">No validation checklists yet</h2>
+    <p class="empty-desc mt-1 mb-0">
+      Checklists for devices connected to this Satlab appear here
+      automatically. Check Manage DUTs or click Refresh.
+    </p>
+  </div>
 
-    <div
-      *ngIf="visibleAssignments().length > 0"
+  <ng-container *ngIf="checklists() as lists">
+    <section
+      *ngIf="lists.active.length > 0"
       class="flex flex-col gap-5"
+      aria-label="Active checklists"
       data-testid="assignments-list"
     >
       <app-assignment-card
-        *ngFor="let assignment of visibleAssignments(); trackBy: trackAssignment"
+        *ngFor="let assignment of lists.active; trackBy: trackAssignment"
         [assignment]="assignment"
         [readyDutCount]="getReadyDutCount(assignment)"
         [totalDutCount]="getTotalDutCount(assignment)"
+        [showCycle]="lookalikeIds().has(assignment.assignmentId)"
         (runPreset)="onRunPreset($event)"
         (runAll)="onRunAll($event)"
       ></app-assignment-card>
-    </div>
-  </div>
+    </section>
+
+    <section
+      *ngIf="lists.completed.length > 0"
+      [class.mt-6]="lists.active.length > 0"
+      aria-label="Completed checklists"
+      data-testid="completed-section"
+    >
+      <p
+        *ngIf="lists.active.length === 0"
+        class="no-active-note mt-0 mb-3"
+        data-testid="no-active-note"
+      >
+        No active checklists right now.
+      </p>
+      <h2 class="m-0">
+        <button
+          type="button"
+          class="completed-toggle inline-flex cursor-pointer items-center gap-1"
+          [attr.aria-expanded]="completedExpanded()"
+          [attr.aria-controls]="completedExpanded() ? 'completed-checklists' : null"
+          (click)="toggleCompleted()"
+          data-testid="completed-toggle"
+        >
+          <mat-icon class="completed-chevron shrink-0" aria-hidden="true">
+            {{ completedExpanded() ? 'expand_more' : 'chevron_right' }}
+          </mat-icon>
+          <span>Completed ({{ lists.completed.length }})</span>
+        </button>
+      </h2>
+      <div
+        *ngIf="completedExpanded()"
+        id="completed-checklists"
+        class="mt-3 flex flex-col gap-5"
+        data-testid="completed-list"
+      >
+        <app-assignment-card
+          #completedCard
+          *ngFor="let assignment of shownCompleted(); trackBy: trackAssignment"
+          [assignment]="assignment"
+          [readyDutCount]="getReadyDutCount(assignment)"
+          [totalDutCount]="getTotalDutCount(assignment)"
+          [showCycle]="true"
+          [headingLevel]="3"
+          (runPreset)="onRunPreset($event)"
+          (runAll)="onRunAll($event)"
+        ></app-assignment-card>
+        <button
+          *ngIf="shownCompleted().length < lists.completed.length"
+          mat-stroked-button
+          type="button"
+          class="refresh-btn self-start"
+          (click)="showEveryCompleted()"
+          data-testid="show-all-completed-btn"
+        >
+          Show all ({{ lists.completed.length }})
+        </button>
+      </div>
+    </section>
+  </ng-container>
 </div>

@@ -1,10 +1,15 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatTooltip} from '@angular/material/tooltip';
+import {By} from '@angular/platform-browser';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {IAssignmentView, IPresetView} from '../../models/presets';
 import {
   AssignmentCardComponent,
   IRunAssignmentEvent,
 } from './assignment-card.component';
+
+const SELECT_TO_RUN_REASON = 'Select at least 1 preset to run';
+const SELECT_FOR_EXTRA_RUN_REASON = 'Select at least 1 preset for an extra run';
 
 function makePreset(overrides: Partial<IPresetView> = {}): IPresetView {
   return {
@@ -79,17 +84,24 @@ describe('AssignmentCardComponent', () => {
   let fixture: ComponentFixture<AssignmentCardComponent>;
   let component: AssignmentCardComponent;
 
-  /** Creates a fresh fixture (OnPush) with the given inputs and renders it. */
+  /**
+   * Creates a fresh fixture (OnPush) with the given inputs and renders it.
+   * `showCycle` is bound only when given, so its default stays observable.
+   */
   function render(
     assignment: IAssignmentView,
     readyDutCount: number | null = null,
-    totalDutCount: number | null = null
+    totalDutCount: number | null = null,
+    showCycle?: boolean
   ): HTMLElement {
     fixture = TestBed.createComponent(AssignmentCardComponent);
     component = fixture.componentInstance;
     fixture.componentRef.setInput('assignment', assignment);
     fixture.componentRef.setInput('readyDutCount', readyDutCount);
     fixture.componentRef.setInput('totalDutCount', totalDutCount);
+    if (showCycle !== undefined) {
+      fixture.componentRef.setInput('showCycle', showCycle);
+    }
     fixture.detectChanges();
     return fixture.nativeElement as HTMLElement;
   }
@@ -102,26 +114,63 @@ describe('AssignmentCardComponent', () => {
     return query(el, 'run-all-btn') as HTMLButtonElement | null;
   }
 
+  /** Text of `node` without its icon ligatures, whitespace-normalized. */
+  function labelOf(node: Element | null): string | undefined {
+    if (!node) {
+      return undefined;
+    }
+    const copy = node.cloneNode(true) as Element;
+    copy.querySelectorAll('mat-icon').forEach(icon => icon.remove());
+    return copy.textContent?.replace(/\s+/g, ' ').trim();
+  }
+
+  /** Metadata items of the card header in DOM order, without separators. */
+  function metaItems(el: HTMLElement): string[] {
+    return Array.from(
+      query(el, 'assignment-metadata')?.querySelectorAll(
+        ':scope > span:not(.meta-sep)'
+      ) ?? []
+    ).map(item => item.textContent?.trim() ?? '');
+  }
+
+  /** The tooltip directive wrapping the bulk action. */
+  function runAllTooltip(): MatTooltip {
+    return fixture.debugElement
+      .query(By.css('[data-testid="run-all-tooltip"]'))
+      .injector.get(MatTooltip);
+  }
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [AssignmentCardComponent, NoopAnimationsModule],
     }).compileComponents();
   });
 
-  it('renders checklist metadata, live DUT readiness, and flat rows without a bulk CTA below 2 eligible presets', () => {
+  it('renders a decluttered ACTIVE header and flat rows without a bulk CTA below 2 eligible presets', () => {
     const assignment = makeAssignment();
     const el = render(assignment, 2, 2);
 
-    expect(el.textContent).toContain('DVT Validation');
-    expect(query(el, 'assignment-state-badge')?.textContent?.trim()).toBe(
-      'Active'
+    expect(el.querySelector('.card-title')?.textContent?.trim()).toBe(
+      'DVT Validation'
     );
+    expect(query(el, 'assignment-state-badge')).toBeNull();
+    expect(el.querySelector('.status-badge')).toBeNull();
+    expect(metaItems(el)).toEqual([
+      'brya / vell',
+      '2/2 DUTs ready',
+      'OS build 15200215',
+    ]);
     const meta = query(el, 'assignment-metadata')?.textContent ?? '';
-    expect(meta).toContain('brya / vell');
-    expect(meta).toContain('2/2 DUTs ready');
-    expect(meta).toContain('Cycle 2');
-    expect(meta).toContain('15200215');
-    expect(meta).toContain('3 presets');
+    expect(meta).not.toContain('Cycle');
+    expect(meta).not.toMatch(/\d+ presets?/);
+    expect(el.textContent).not.toContain('3 presets');
+    expect(el.textContent).not.toContain('Active');
+    expect(
+      query(el, 'non-launchable-reason')?.querySelector('span')?.textContent
+    ).toBe(
+      "Can't be launched from this dashboard. Contact your Google support " +
+        'team if you need to run it.'
+    );
 
     expect(runAllBtn(el)).toBeNull();
     expect(query(el, 'run-all-tooltip')).toBeNull();
@@ -141,29 +190,29 @@ describe('AssignmentCardComponent', () => {
   });
 
   describe('state badge', () => {
-    const cases: ReadonlyArray<[string, string, string]> = [
-      ['ACTIVE', 'Active', 'state-active'],
-      ['COMPLETED', 'Completed', 'state-completed'],
-      ['UPCOMING', 'Upcoming', 'state-upcoming'],
-      ['PAUSED', 'PAUSED', 'state-unknown'],
-      ['', 'Unknown', 'state-unknown'],
-    ];
+    it('renders no badge on ACTIVE cards', () => {
+      const el = render(makeAssignment({state: 'ACTIVE'}));
 
-    for (const [state, label, cssClass] of cases) {
-      it(`renders label "${label}" and class ${cssClass} for state "${state}"`, () => {
-        const el = render(makeAssignment({state}));
+      expect(component.showStateBadge).toBeFalse();
+      expect(query(el, 'assignment-state-badge')).toBeNull();
+      expect(el.querySelector('.status-check')).toBeNull();
+      expect(el.querySelector('.status-dot')).toBeNull();
+      expect(
+        el
+          .querySelector('.assignment-card')
+          ?.classList.contains('assignment-card-completed')
+      ).toBeFalse();
+    });
 
-        expect(component.stateLabel).toBe(label);
-        expect(component.stateBadgeClass).toBe(cssClass);
-        const badge = query(el, 'assignment-state-badge');
-        expect(badge?.textContent?.trim()).toContain(label);
-        expect(badge?.classList.contains(cssClass)).toBeTrue();
-      });
-    }
+    it('renders the "Completed" badge with a check icon on COMPLETED cards', () => {
+      const el = render(makeAssignment({state: 'COMPLETED'}));
 
-    it('shows check icon for COMPLETED and status dot otherwise', () => {
-      let el = render(makeAssignment({state: 'COMPLETED'}));
-      let badge = query(el, 'assignment-state-badge');
+      const badge = query(el, 'assignment-state-badge');
+      expect(component.showStateBadge).toBeTrue();
+      expect(component.stateLabel).toBe('Completed');
+      expect(labelOf(badge)).toBe('Completed');
+      expect(badge?.classList.contains('state-completed')).toBeTrue();
+      expect(badge?.classList.contains('state-unknown')).toBeFalse();
       expect(badge?.querySelector('.status-check')).not.toBeNull();
       expect(badge?.querySelector('.status-dot')).toBeNull();
       expect(
@@ -171,27 +220,213 @@ describe('AssignmentCardComponent', () => {
           .querySelector('.assignment-card')
           ?.classList.contains('assignment-card-completed')
       ).toBeTrue();
-
-      el = render(makeAssignment({state: 'ACTIVE'}));
-      badge = query(el, 'assignment-state-badge');
-      expect(badge?.querySelector('.status-check')).toBeNull();
-      expect(badge?.querySelector('.status-dot')).not.toBeNull();
     });
+
+    const unknownCases: ReadonlyArray<[string, string]> = [
+      ['PAUSED', 'PAUSED'],
+      ['UPCOMING', 'UPCOMING'],
+      ['', 'Unknown'],
+    ];
+
+    for (const [state, label] of unknownCases) {
+      it(`renders the unknown-state badge "${label}" with a status dot for state "${state}"`, () => {
+        const el = render(makeAssignment({state}));
+
+        const badge = query(el, 'assignment-state-badge');
+        expect(component.showStateBadge).toBeTrue();
+        expect(component.stateLabel).toBe(label);
+        expect(labelOf(badge)).toBe(label);
+        expect(badge?.classList.contains('state-unknown')).toBeTrue();
+        expect(badge?.classList.contains('state-completed')).toBeFalse();
+        expect(badge?.querySelector('.status-check')).toBeNull();
+        expect(badge?.querySelector('.status-dot')).not.toBeNull();
+        expect(
+          el
+            .querySelector('.assignment-card')
+            ?.classList.contains('assignment-card-completed')
+        ).toBeFalse();
+      });
+    }
 
     for (const state of ['toString', 'constructor', '__proto__']) {
       it(`treats Object.prototype key "${state}" as an unknown, non-launchable state`, () => {
         const el = render(makeAssignment({state, presets: eligiblePresets(2)}));
 
         expect(component.stateLabel).toBe(state);
-        expect(component.stateBadgeClass).toBe('state-unknown');
         const badge = query(el, 'assignment-state-badge');
-        expect(badge?.textContent?.trim()).toBe(state);
+        expect(labelOf(badge)).toBe(state);
         expect(badge?.classList.contains('state-unknown')).toBeTrue();
         expect(component.canRunAll).toBeFalse();
         expect(runAllBtn(el)).toBeNull();
         expect(query(el, 'select-all-checkbox')).toBeNull();
       });
     }
+  });
+
+  describe('removed clutter', () => {
+    const noisyPresets = [
+      ...eligiblePresets(2).map(preset => ({
+        ...preset,
+        presetVersion: 7,
+        overridden: true,
+      })),
+      {...INDIVIDUAL_PRESET, presetVersion: 7, overridden: true},
+    ];
+
+    /** Asserts that no removed header or row text is visible in `el`. */
+    function expectNoRemovedText(el: HTMLElement): void {
+      const text = el.textContent ?? '';
+      expect(text).not.toContain('Overridden');
+      expect(text).not.toMatch(/unlock/i);
+      // The bulk action ("Run N presets") is the only preset count left.
+      expect(text.replace(/Run \d+ presets?/g, '')).not.toMatch(/\d+ presets?/);
+      expect(text).not.toMatch(/\bv\d/);
+      expect(text).not.toContain('TBD');
+      expect(text).not.toContain('Entered at launch');
+      expect(text).not.toContain('supplemental');
+      expect(
+        el.querySelector('.status-badge')?.textContent ?? ''
+      ).not.toContain('Active');
+    }
+
+    it('shows no version, override, preset count, state pill or unlock text on a grouped ACTIVE card', () => {
+      const el = render(makeAssignment({presets: noisyPresets}), 1, 1);
+
+      expect(query(el, 'bulk-group-header')).not.toBeNull();
+      expect(el.querySelectorAll('app-preset-row').length).toBe(3);
+      expect(metaItems(el)).toEqual([
+        'brya / vell',
+        '1/1 DUT ready',
+        'OS build 15200215',
+      ]);
+      expectNoRemovedText(el);
+      const header = el.querySelector('.card-header')?.textContent ?? '';
+      expect(header).not.toContain('Active');
+      expect(header).not.toContain('3 presets');
+      expect(el.querySelector('.status-badge')).toBeNull();
+    });
+
+    it('shows no version, override, preset count or unlock text on a flat card for every state', () => {
+      for (const state of ['ACTIVE', 'COMPLETED', 'UPCOMING', 'PAUSED']) {
+        const el = render(
+          makeAssignment({state, osBuild: '', presets: [noisyPresets[2]]})
+        );
+
+        expect(el.querySelectorAll('app-preset-row').length)
+          .withContext(state)
+          .toBe(1);
+        expectNoRemovedText(el);
+        expect(el.querySelector('.card-header')?.textContent ?? '')
+          .withContext(state)
+          .not.toMatch(/Active|presets/);
+      }
+    });
+  });
+
+  describe('title heading', () => {
+    function title(el: HTMLElement): HTMLElement {
+      return el.querySelector<HTMLElement>('.card-title')!;
+    }
+
+    it('is a level-2 heading without aria-level by default', () => {
+      const el = render(makeAssignment());
+
+      expect(component.headingLevel).toBe(2);
+      expect(title(el).tagName).toBe('H2');
+      expect(title(el).hasAttribute('aria-level')).toBeFalse();
+      expect(title(el).textContent?.trim()).toBe('DVT Validation');
+    });
+
+    it('follows headingLevel: aria-level 3 for 3 and no attribute for 2', () => {
+      const el = render(makeAssignment({state: 'COMPLETED'}));
+
+      fixture.componentRef.setInput('headingLevel', 3);
+      fixture.detectChanges();
+      expect(title(el).tagName).toBe('H2');
+      expect(title(el).getAttribute('aria-level')).toBe('3');
+
+      fixture.componentRef.setInput('headingLevel', 2);
+      fixture.detectChanges();
+      expect(title(el).hasAttribute('aria-level')).toBeFalse();
+    });
+
+    it('keeps the title out of the tab order but focusable from code', () => {
+      const el = render(makeAssignment());
+
+      expect(title(el).getAttribute('tabindex')).toBe('-1');
+      expect(title(el).tabIndex).toBe(-1);
+    });
+
+    it('focusTitle() focuses the title without scrolling', () => {
+      const el = render(makeAssignment());
+      const focusSpy = spyOn(title(el), 'focus').and.callThrough();
+      expect(document.activeElement).not.toBe(title(el));
+
+      component.focusTitle();
+
+      expect(focusSpy).toHaveBeenCalledOnceWith({preventScroll: true});
+      expect(document.activeElement).toBe(title(el));
+    });
+
+    it('focusTitle() does nothing before the card is rendered', () => {
+      fixture = TestBed.createComponent(AssignmentCardComponent);
+      fixture.componentRef.setInput('assignment', makeAssignment());
+      const focusSpy = spyOn(HTMLElement.prototype, 'focus');
+
+      expect(() => fixture.componentInstance.focusTitle()).not.toThrow();
+
+      expect(focusSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cycle', () => {
+    it('hides "Cycle N" by default', () => {
+      const el = render(makeAssignment({cycle: 4}), 1, 1);
+
+      expect(component.showCycle).toBeFalse();
+      expect(query(el, 'assignment-cycle')).toBeNull();
+      expect(el.textContent).not.toContain('Cycle');
+    });
+
+    it('hides "Cycle N" when showCycle is false, also on COMPLETED cards', () => {
+      const el = render(
+        makeAssignment({state: 'COMPLETED', cycle: 4}),
+        1,
+        1,
+        false
+      );
+
+      expect(query(el, 'assignment-cycle')).toBeNull();
+      expect(el.textContent).not.toContain('Cycle');
+    });
+
+    it('shows "Cycle N" between DUT readiness and the OS build when showCycle is true', () => {
+      const el = render(makeAssignment({cycle: 4}), 1, 3, true);
+
+      expect(query(el, 'assignment-cycle')?.textContent?.trim()).toBe(
+        'Cycle 4'
+      );
+      expect(metaItems(el)).toEqual([
+        'brya / vell',
+        '1/3 DUTs ready',
+        'Cycle 4',
+        'OS build 15200215',
+      ]);
+    });
+
+    it('follows showCycle when the input changes', () => {
+      const el = render(makeAssignment({cycle: 4}), null, null, true);
+      expect(metaItems(el)).toEqual([
+        'brya / vell',
+        'Cycle 4',
+        'OS build 15200215',
+      ]);
+
+      fixture.componentRef.setInput('showCycle', false);
+      fixture.detectChanges();
+
+      expect(metaItems(el)).toEqual(['brya / vell', 'OS build 15200215']);
+    });
   });
 
   describe('runPreset', () => {
@@ -240,6 +475,7 @@ describe('AssignmentCardComponent', () => {
       const el = render(makeAssignment(), 3, null);
       expect(component.hasDutReadiness).toBeFalse();
       expect(query(el, 'dut-readiness')).toBeNull();
+      expect(metaItems(el)).toEqual(['brya / vell', 'OS build 15200215']);
       // The label getter still degrades safely without a total.
       expect(component.dutReadinessLabel).toBe('3/0 DUTs ready');
     });
@@ -249,7 +485,7 @@ describe('AssignmentCardComponent', () => {
       const readiness = query(el, 'dut-readiness');
       expect(readiness?.textContent?.trim()).toBe('0/2 DUTs ready');
       expect(readiness?.classList.contains('dut-readiness-warn')).toBeTrue();
-      expect(runAllBtn(el)?.textContent).toContain('Run 2 presets');
+      expect(labelOf(runAllBtn(el))).toBe('Run 2 presets');
     });
 
     it('treats null readyDutCount as 0 ready', () => {
@@ -287,30 +523,46 @@ describe('AssignmentCardComponent', () => {
     });
   });
 
-  describe('osBuildLabel', () => {
+  describe('OS build', () => {
     it('shows the OS build when present', () => {
       const el = render(makeAssignment({osBuild: 'R120-1234'}));
-      expect(component.osBuildLabel).toBe('R120-1234');
-      expect(query(el, 'assignment-metadata')?.textContent).toContain(
+
+      expect(query(el, 'assignment-os-build')?.textContent?.trim()).toBe(
         'OS build R120-1234'
       );
+      expect(metaItems(el)).toEqual(['brya / vell', 'OS build R120-1234']);
     });
 
-    it('shows TBD for UPCOMING assignments without an OS build', () => {
-      render(makeAssignment({state: 'UPCOMING', osBuild: ''}));
-      expect(component.osBuildLabel).toBe('TBD');
-    });
+    for (const state of ['ACTIVE', 'COMPLETED', 'UPCOMING', 'PAUSED']) {
+      it(`omits the OS build item for a ${state} checklist without an OS build`, () => {
+        const el = render(makeAssignment({state, osBuild: ''}), 1, 1, true);
 
-    it('shows "Entered at launch" for non-upcoming assignments without an OS build', () => {
-      const el = render(makeAssignment({state: 'ACTIVE', osBuild: ''}));
-      expect(component.osBuildLabel).toBe('Entered at launch');
-      expect(query(el, 'assignment-metadata')?.textContent).toContain(
-        'OS build Entered at launch'
-      );
+        expect(query(el, 'assignment-os-build')).toBeNull();
+        expect(metaItems(el)).toEqual([
+          'brya / vell',
+          '1/1 DUT ready',
+          'Cycle 2',
+        ]);
+        const meta = query(el, 'assignment-metadata')?.textContent ?? '';
+        expect(meta).not.toContain('OS build');
+        expect(meta).not.toContain('TBD');
+        expect(meta).not.toContain('Entered at launch');
+      });
+    }
+
+    it('leaves no dangling separator after the last metadata item', () => {
+      const el = render(makeAssignment({osBuild: ''}));
+
+      const meta = query(el, 'assignment-metadata');
+      expect(metaItems(el)).toEqual(['brya / vell']);
+      expect(meta?.querySelectorAll('.meta-sep').length).toBe(0);
+      expect(
+        meta?.lastElementChild?.classList.contains('meta-sep')
+      ).toBeFalse();
     });
   });
 
-  it('demotes COMPLETED cards to a quiet stroked "Run N supplemental" CTA', () => {
+  it('demotes COMPLETED cards to a quiet stroked "Run N extra" CTA without an enabled-state tooltip', () => {
     const el = render(
       makeAssignment({
         state: 'COMPLETED',
@@ -320,11 +572,14 @@ describe('AssignmentCardComponent', () => {
 
     const btn = runAllBtn(el);
     expect(btn?.disabled).toBeFalse();
-    expect(btn?.textContent).toContain('Run 2 supplemental');
-    expect(btn?.classList.contains('run-all-btn-supplemental')).toBeTrue();
-    expect(component.runAllTooltip).toBe(
-      'Launch 2 supplemental presets on a shared pool and OS build.'
-    );
+    expect(labelOf(btn)).toBe('Run 2 extra');
+    expect(component.runAllButtonLabel).toBe('Run 2 extra');
+    expect(btn?.classList.contains('run-all-btn-extra')).toBeTrue();
+    expect(btn?.classList.contains('run-all-btn')).toBeFalse();
+    expect(btn?.classList.contains('run-all-btn-supplemental')).toBeFalse();
+    expect(el.textContent).not.toContain('supplemental');
+    expect(runAllTooltip().disabled).toBeTrue();
+    expect(query(el, 'run-all-tooltip')?.hasAttribute('tabindex')).toBeFalse();
   });
 
   it('hides the bulk CTA on COMPLETED cards with a single eligible preset', () => {
@@ -337,10 +592,11 @@ describe('AssignmentCardComponent', () => {
 
     expect(runAllBtn(el)).toBeNull();
     expect(query(el, 'upcoming-notice')).toBeNull();
+    expect(el.textContent).not.toMatch(/unlock/i);
     expect(el.querySelectorAll('app-preset-row').length).toBe(2);
   });
 
-  it('hides Run all, shows card-level upcoming notice, and uses TBD for empty OS build on UPCOMING assignments', () => {
+  it('renders an UPCOMING checklist that reaches a card as an unknown state without an upcoming notice', () => {
     const el = render(
       makeAssignment({
         state: 'UPCOMING',
@@ -349,28 +605,27 @@ describe('AssignmentCardComponent', () => {
       })
     );
 
-    expect(query(el, 'assignment-state-badge')?.textContent?.trim()).toBe(
-      'Upcoming'
-    );
-    expect(query(el, 'assignment-metadata')?.textContent).toContain(
-      'OS build TBD'
-    );
-    expect(query(el, 'assignment-metadata')?.textContent).toContain('1 preset');
-    expect(query(el, 'upcoming-notice')?.textContent).toContain(
-      'Runs unlock when active'
-    );
+    expect(labelOf(query(el, 'assignment-state-badge'))).toBe('UPCOMING');
+    expect(metaItems(el)).toEqual(['brya / vell']);
+    expect(query(el, 'upcoming-notice')).toBeNull();
+    expect(el.textContent).not.toMatch(/unlock/i);
+    expect(el.textContent).not.toContain('TBD');
     expect(runAllBtn(el)).toBeNull();
     expect(query(el, 'run-all-tooltip')).toBeNull();
+    expect(
+      query(el, 'non-launchable-reason')?.querySelector('span')?.textContent
+    ).toBe("This checklist isn't active yet.");
   });
 
   it('renders empty state when checklist has no presets', () => {
     const el = render(makeAssignment({presets: []}));
 
-    expect(el.textContent).toContain('No presets in this checklist.');
-    expect(el.querySelectorAll('app-preset-row').length).toBe(0);
-    expect(query(el, 'assignment-metadata')?.textContent).toContain(
-      '0 presets'
+    expect(el.querySelector('.empty-presets')?.textContent?.trim()).toBe(
+      'No presets in this checklist.'
     );
+    expect(el.querySelectorAll('app-preset-row').length).toBe(0);
+    expect(metaItems(el)).toEqual(['brya / vell', 'OS build 15200215']);
+    expect(el.textContent).not.toContain('0 presets');
     expect(runAllBtn(el)).toBeNull();
   });
 
@@ -430,23 +685,20 @@ describe('AssignmentCardComponent', () => {
       ).map(part => part.textContent?.trim() ?? '');
     }
 
-    it('groups presets into labelled "Run together" and "Run individually" sections', () => {
+    it('groups presets into labelled "Run together (N)" and "Run individually (N)" sections', () => {
       const el = render(mixedAssignment());
 
       expect(headerParts(query(el, 'bulk-group-header'))).toEqual([
-        'Run together',
-        '·',
-        '3',
-        '·',
+        'Run together (3)',
         'Shared pool & OS build',
       ]);
       expect(headerParts(query(el, 'individual-group-header'))).toEqual([
-        'Run individually',
-        '·',
-        '2',
-        '·',
+        'Run individually (2)',
         'Each needs its own DUT or test build',
       ]);
+      expect(component.individualGroupHint).toBe(
+        'Each needs its own DUT or test build'
+      );
       expect(rowTitles(el)).toEqual([
         'Bulk 0',
         'Bulk 1',
@@ -457,16 +709,16 @@ describe('AssignmentCardComponent', () => {
       expect(checkboxes(el).length).toBe(3);
     });
 
-    it('hides group-header separators from screen readers', () => {
+    it('renders group headers without dangling separators', () => {
       const el = render(mixedAssignment());
 
-      const separators = Array.from(
-        el.querySelectorAll('.group-header .meta-sep')
-      );
-      expect(separators.length).toBe(4);
-      expect(
-        separators.every(sep => sep.getAttribute('aria-hidden') === 'true')
-      ).toBeTrue();
+      expect(el.querySelectorAll('.group-header').length).toBe(2);
+      expect(el.querySelectorAll('.group-header .meta-sep').length).toBe(0);
+      for (const testId of ['bulk-group-header', 'individual-group-header']) {
+        expect(query(el, testId)?.textContent)
+          .withContext(testId)
+          .not.toContain('·');
+      }
     });
 
     it('toggles the master checkbox once when its label is clicked', () => {
@@ -485,7 +737,7 @@ describe('AssignmentCardComponent', () => {
       expect(masterInput(el).checked).toBeTrue();
     });
 
-    it('checks every bulk-eligible preset by default and runs them all', () => {
+    it('checks every bulk-eligible preset by default and runs them all without an enabled-state tooltip', () => {
       const assignment = mixedAssignment();
       const el = render(assignment, 2, 2);
       const emitted = collectRunAll();
@@ -494,15 +746,17 @@ describe('AssignmentCardComponent', () => {
       expect(masterInput(el).checked).toBeTrue();
       expect(masterInput(el).indeterminate).toBeFalse();
       expect(selectedRows(el)).toBe(3);
-      expect(runAllBtn(el)?.textContent?.trim()).toContain('Run 3 presets');
-      expect(component.runAllTooltip).toBe(
-        'Launch 3 presets on a shared pool and OS build.'
-      );
+      const btn = runAllBtn(el);
+      expect(labelOf(btn)).toBe('Run 3 presets');
+      expect(btn?.classList.contains('run-all-btn')).toBeTrue();
+      expect(btn?.classList.contains('run-all-btn-extra')).toBeFalse();
+      expect(component.canRunAll).toBeTrue();
+      expect(runAllTooltip().disabled).toBeTrue();
       expect(
         query(el, 'run-all-tooltip')?.hasAttribute('tabindex')
       ).toBeFalse();
 
-      runAllBtn(el)?.click();
+      btn?.click();
       expect(emitted).toEqual([{assignment}]);
       expect('presetIds' in emitted[0]).toBeFalse();
     });
@@ -516,7 +770,7 @@ describe('AssignmentCardComponent', () => {
       expect(masterInput(el).checked).toBeFalse();
       expect(masterInput(el).indeterminate).toBeTrue();
       expect(selectedRows(el)).toBe(2);
-      expect(runAllBtn(el)?.textContent).toContain('Run 2 presets');
+      expect(labelOf(runAllBtn(el))).toBe('Run 2 presets');
       expect(checkboxes(el).map(input => input.checked)).toEqual([
         true,
         false,
@@ -534,16 +788,14 @@ describe('AssignmentCardComponent', () => {
 
       clickCheckbox(el, 0);
       clickCheckbox(el, 1);
-      expect(runAllBtn(el)?.textContent).toContain('Run 1 preset');
-      expect(component.runAllTooltip).toBe(
-        'Launch 1 preset on a shared pool and OS build.'
-      );
+      expect(labelOf(runAllBtn(el))).toBe('Run 1 preset');
+      expect(runAllTooltip().disabled).toBeTrue();
 
       clickCheckbox(el, 1);
-      expect(runAllBtn(el)?.textContent).toContain('Run 2 presets');
+      expect(labelOf(runAllBtn(el))).toBe('Run 2 presets');
     });
 
-    it('master checkbox clears all, then selects all again', () => {
+    it('master checkbox clears all with a disabled-reason tooltip, then selects all again', () => {
       const assignment = mixedAssignment();
       const el = render(assignment);
       const emitted = collectRunAll();
@@ -554,15 +806,22 @@ describe('AssignmentCardComponent', () => {
       expect(masterInput(el).indeterminate).toBeFalse();
       expect(selectedRows(el)).toBe(0);
       expect(runAllBtn(el)?.disabled).toBeTrue();
-      expect(runAllBtn(el)?.textContent).toContain('Run presets');
-      expect(component.runAllTooltip).toBe('Select at least 1 preset to run');
+      expect(labelOf(runAllBtn(el))).toBe('Run presets');
+      expect(component.runAllDisabledReason).toBe(SELECT_TO_RUN_REASON);
+      expect(runAllTooltip().message).toBe(SELECT_TO_RUN_REASON);
+      expect(runAllTooltip().disabled).toBeFalse();
       expect(query(el, 'run-all-tooltip')?.getAttribute('tabindex')).toBe('0');
       component.onRunAllClick();
       expect(emitted).toEqual([]);
 
       clickMaster(el);
       expect(checkboxes(el).every(input => input.checked)).toBeTrue();
-      expect(runAllBtn(el)?.textContent).toContain('Run 3 presets');
+      expect(labelOf(runAllBtn(el))).toBe('Run 3 presets');
+      expect(runAllBtn(el)?.disabled).toBeFalse();
+      expect(runAllTooltip().disabled).toBeTrue();
+      expect(
+        query(el, 'run-all-tooltip')?.hasAttribute('tabindex')
+      ).toBeFalse();
     });
 
     it('master checkbox selects all from a partial selection', () => {
@@ -575,47 +834,54 @@ describe('AssignmentCardComponent', () => {
       expect(masterInput(el).indeterminate).toBeFalse();
     });
 
-    it('uses "Run K supplemental" copy on COMPLETED checklists', () => {
+    it('uses "Run K extra" copy and the extra-run disabled reason on COMPLETED checklists', () => {
       const el = render(mixedAssignment({state: 'COMPLETED'}));
 
+      expect(labelOf(runAllBtn(el))).toBe('Run 3 extra');
       clickCheckbox(el, 0);
-      expect(runAllBtn(el)?.textContent).toContain('Run 2 supplemental');
-      expect(component.runAllTooltip).toBe(
-        'Launch 2 supplemental presets on a shared pool and OS build.'
-      );
+      expect(labelOf(runAllBtn(el))).toBe('Run 2 extra');
+      expect(runAllTooltip().disabled).toBeTrue();
 
       clickCheckbox(el, 1);
-      expect(runAllBtn(el)?.textContent).toContain('Run 1 supplemental');
-      expect(component.runAllTooltip).toBe(
-        'Launch 1 supplemental preset on a shared pool and OS build.'
-      );
+      expect(labelOf(runAllBtn(el))).toBe('Run 1 extra');
+      expect(runAllTooltip().disabled).toBeTrue();
 
       clickCheckbox(el, 2);
-      expect(runAllBtn(el)?.disabled).toBeTrue();
-      expect(runAllBtn(el)?.textContent).toContain('Run supplemental');
+      const btn = runAllBtn(el);
+      expect(btn?.disabled).toBeTrue();
+      expect(labelOf(btn)).toBe('Run extra');
+      expect(btn?.classList.contains('run-all-btn-extra')).toBeTrue();
+      expect(component.runAllDisabledReason).toBe(SELECT_FOR_EXTRA_RUN_REASON);
+      expect(runAllTooltip().message).toBe(SELECT_FOR_EXTRA_RUN_REASON);
+      expect(runAllTooltip().disabled).toBeFalse();
+      expect(query(el, 'run-all-tooltip')?.getAttribute('tabindex')).toBe('0');
+      expect(el.textContent).not.toContain('supplemental');
     });
 
     it('renders only the "Run together" group when every preset is bulk-eligible', () => {
       const el = render(makeAssignment({presets: eligiblePresets(2)}));
 
-      expect(query(el, 'bulk-group-header')).not.toBeNull();
+      expect(headerParts(query(el, 'bulk-group-header'))).toEqual([
+        'Run together (2)',
+        'Shared pool & OS build',
+      ]);
       expect(query(el, 'individual-group-header')).toBeNull();
       expect(checkboxes(el).length).toBe(2);
     });
 
-    it('asks to update Satlab when every individual preset is unsupported', () => {
+    it('says the individual presets cannot be launched here when none of them is launchable', () => {
       const el = render(
         makeAssignment({presets: [...eligiblePresets(2), UNSUPPORTED_PRESET]})
       );
 
       expect(headerParts(query(el, 'individual-group-header'))).toEqual([
-        'Run individually',
-        '·',
-        '1',
-        '·',
-        'Update Satlab to run',
+        'Run individually (1)',
+        "Can't be launched from this dashboard",
       ]);
-      expect(component.individualGroupHint).toBe('Update Satlab to run');
+      expect(component.individualGroupHint).toBe(
+        "Can't be launched from this dashboard"
+      );
+      expect(el.textContent).not.toContain('Update Satlab');
     });
 
     it('keeps unchecked presets and selects newly added ones when the assignment refreshes', () => {
@@ -644,7 +910,7 @@ describe('AssignmentCardComponent', () => {
         true,
         true,
       ]);
-      expect(runAllBtn(el)?.textContent).toContain('Run 2 presets');
+      expect(labelOf(runAllBtn(el))).toBe('Run 2 presets');
       runAllBtn(el)?.click();
       expect(emitted).toEqual([
         {assignment: refreshed, presetIds: ['p-bulk-3', 'p-new']},
@@ -662,7 +928,7 @@ describe('AssignmentCardComponent', () => {
       fixture.detectChanges();
 
       expect(checkboxes(el).every(input => input.checked)).toBeTrue();
-      expect(runAllBtn(el)?.textContent).toContain('Run 3 presets');
+      expect(labelOf(runAllBtn(el))).toBe('Run 3 presets');
     });
 
     const hiddenCases: ReadonlyArray<[string, Partial<IAssignmentView>]> = [
@@ -681,6 +947,7 @@ describe('AssignmentCardComponent', () => {
         expect(checkboxes(el).length).toBe(0);
         expect(query(el, 'select-all-checkbox')).toBeNull();
         expect(query(el, 'bulk-group-header')).toBeNull();
+        expect(query(el, 'individual-group-header')).toBeNull();
         expect(runAllBtn(el)).toBeNull();
         expect(selectedRows(el)).toBe(0);
       });

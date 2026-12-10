@@ -290,7 +290,7 @@ describe('RunAllDialogComponent', () => {
     const unsupportedText = query('unsupported-list')?.textContent ?? '';
     expect(unsupportedText).toContain('Next-Gen Telemetry');
     expect(unsupportedText).toContain(
-      'Preset runner or OS type is not supported by this Satlab version.'
+      "Can't be launched from this dashboard. Contact your Google support team if you need to run it."
     );
     // Details headings stay neutral: these presets are not errors.
     for (const list of ['skipped-list', 'unsupported-list']) {
@@ -431,7 +431,7 @@ describe('RunAllDialogComponent', () => {
       fixture.detectChanges();
       expect(query('skipped-list')).toBeNull();
       expect(query('unsupported-list')?.textContent).toContain(
-        'Unsupported on this Satlab version'
+        "Can't be launched from this dashboard. Contact your Google support team if you need to run it."
       );
     });
 

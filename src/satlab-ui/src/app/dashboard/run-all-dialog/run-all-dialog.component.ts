@@ -160,7 +160,7 @@ function classifyAssignmentPresets(
     } else if (!preset.launchable) {
       unsupported.push({
         preset,
-        reason: getNonLaunchableReason(assignment, preset),
+        reason: getNonLaunchableReason(assignment),
       });
     } else {
       individualSkipped.push({

@@ -4,7 +4,6 @@ import {
   Component,
   computed,
   DestroyRef,
-  ElementRef,
   inject,
   OnInit,
   QueryList,
@@ -18,12 +17,13 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
-import {catchError, finalize, map, of, Subject, switchMap} from 'rxjs';
+import {catchError, finalize, map, of, Subject, switchMap, take} from 'rxjs';
 import {IDut} from '../../models/dut';
 import {
-  AssignmentStateTab,
+  extractFriendlyError,
   formatDeviceKey,
   IAssignmentView,
+  IFriendlyError,
   IPresetView,
 } from '../../models/presets';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
@@ -31,8 +31,7 @@ import {
   AssignmentCardComponent,
   IRunAssignmentEvent,
 } from '../assignment-card/assignment-card.component';
-import {IDutDialogContext} from '../dialog-helpers';
-import {extractErrorMessage} from '../error-helpers';
+import {IDutDialogContext, isDutReady} from '../dialog-helpers';
 import {
   ILaunchPresetDialogData,
   LaunchPresetDialogComponent,
@@ -41,11 +40,8 @@ import {
   IRunAllDialogData,
   RunAllDialogComponent,
 } from '../run-all-dialog/run-all-dialog.component';
-
-interface StateTabDef {
-  readonly state: AssignmentStateTab;
-  readonly label: string;
-}
+import {TechnicalDetailsComponent} from '../technical-details/technical-details.component';
+import * as pageHelpers from './dashboard-page-helpers';
 
 interface DeviceDutReadiness {
   ready: number;
@@ -59,18 +55,7 @@ interface DeviceOption {
   readonly label: string;
 }
 
-const STATE_TABS: readonly StateTabDef[] = [
-  {state: 'ACTIVE', label: 'Active'},
-  {state: 'COMPLETED', label: 'Completed'},
-  {state: 'UPCOMING', label: 'Upcoming'},
-];
-
-const LOAD_PRESETS_FALLBACK_ERROR =
-  'Failed to load preset assignments from Satlab RPC server.';
-const LOAD_PRESETS_TIMEOUT_ERROR =
-  'Timed out loading checklists from the Satlab RPC server. Try again.';
-const LOAD_DUTS_FALLBACK_ERROR = 'unknown error';
-const LOAD_DUTS_TIMEOUT_ERROR = 'request timed out';
+const NO_LOAD_ERROR: IFriendlyError = {summary: '', detail: ''};
 
 @Component({
   selector: 'app-dashboard-page',
@@ -84,6 +69,7 @@ const LOAD_DUTS_TIMEOUT_ERROR = 'request timed out';
     MatProgressSpinnerModule,
     MatSelectModule,
     AssignmentCardComponent,
+    TechnicalDetailsComponent,
   ],
   templateUrl: './dashboard-page.component.html',
   styleUrls: ['./dashboard-page.component.scss'],
@@ -97,10 +83,10 @@ export class DashboardPageComponent implements OnInit {
   private readonly dutsRefreshRequests$ = new Subject<void>();
   private activeRequestId = 0;
 
-  @ViewChildren('stateTabBtn')
-  private tabButtons?: QueryList<ElementRef<HTMLButtonElement>>;
+  @ViewChildren('completedCard')
+  private completedCards!: QueryList<AssignmentCardComponent>;
 
-  protected readonly stateTabs = STATE_TABS;
+  /** Checklists shown to partners; UPCOMING ones are dropped on load. */
   protected readonly assignments = signal<readonly IAssignmentView[]>([]);
   protected readonly duts = signal<readonly IDut[]>([]);
   protected readonly dutsLoaded = signal<boolean>(false);
@@ -110,9 +96,19 @@ export class DashboardPageComponent implements OnInit {
   protected readonly stale = signal<boolean>(false);
   protected readonly isLoading = signal<boolean>(false);
   protected readonly hasLoaded = signal<boolean>(false);
-  protected readonly errorMessage = signal<string>('');
+  private readonly loadError = signal<IFriendlyError>(NO_LOAD_ERROR);
+  protected readonly errorMessage = computed(() => this.loadError().summary);
+  /** Shown instead of `errorMessage` while earlier checklists stay visible. */
+  protected readonly refreshFailure = computed(() =>
+    pageHelpers.formatRefreshFailure(this.loadError().detail)
+  );
+  protected readonly errorDetailRows = computed(() =>
+    pageHelpers.buildLoadErrorRows(this.loadError().detail)
+  );
   protected readonly selectedDevice = signal<string>('');
-  protected readonly selectedTab = signal<AssignmentStateTab>('ACTIVE');
+  /** The user's explicit open/closed choice for Completed; null until made. */
+  private readonly completedChoice = signal<boolean | null>(null);
+  protected readonly showAllCompleted = signal<boolean>(false);
 
   protected readonly deviceDutReadiness = computed<
     ReadonlyMap<string, DeviceDutReadiness>
@@ -122,10 +118,10 @@ export class DashboardPageComponent implements OnInit {
       if (!dut.hostname) {
         continue;
       }
-      const key = normalizeDeviceKey(dut.board, dut.model);
+      const key = pageHelpers.normalizeDeviceKey(dut.board, dut.model);
       const entry = byDevice.get(key) ?? {ready: 0, total: 0};
       entry.total++;
-      if ((dut.status ?? '').trim().toLowerCase() === 'ready') {
+      if (isDutReady(dut)) {
         entry.ready++;
       }
       byDevice.set(key, entry);
@@ -136,7 +132,7 @@ export class DashboardPageComponent implements OnInit {
   protected readonly deviceOptions = computed<readonly DeviceOption[]>(() => {
     const byKey = new Map<string, DeviceOption>();
     for (const assignment of this.assignments()) {
-      const key = normalizeDeviceKey(assignment.board, assignment.model);
+      const key = deviceKeyOf(assignment);
       if (!byKey.has(key)) {
         byKey.set(key, {
           key,
@@ -149,39 +145,38 @@ export class DashboardPageComponent implements OnInit {
     );
   });
 
-  protected readonly deviceFilteredAssignments = computed<
-    readonly IAssignmentView[]
-  >(() => {
+  /** Active and Completed lists for the selected device, in server order. */
+  protected readonly checklists = computed<pageHelpers.IChecklistLists>(() => {
     const device = this.selectedDevice();
-    if (!device) {
-      return this.assignments();
-    }
-    return this.assignments().filter(
-      a => normalizeDeviceKey(a.board, a.model) === device
+    const assignments = this.assignments();
+    return pageHelpers.splitChecklists(
+      device ? assignments.filter(a => deviceKeyOf(a) === device) : assignments
     );
   });
 
-  protected readonly stateCounts = computed<
-    Readonly<Record<AssignmentStateTab, number>>
-  >(() => {
-    const counts: Record<AssignmentStateTab, number> = {
-      ACTIVE: 0,
-      COMPLETED: 0,
-      UPCOMING: 0,
-    };
-    for (const assignment of this.deviceFilteredAssignments()) {
-      counts[toStateTab(assignment.state)]++;
-    }
-    return counts;
-  });
+  /** Active cards that need "Cycle N" to be told apart from a lookalike. */
+  protected readonly lookalikeIds = computed<ReadonlySet<string>>(() =>
+    pageHelpers.findLookalikeChecklistIds(this.checklists().active)
+  );
 
-  protected readonly visibleAssignments = computed<readonly IAssignmentView[]>(
-    () => {
-      const tab = this.selectedTab();
-      return this.deviceFilteredAssignments().filter(
-        a => toStateTab(a.state) === tab
-      );
-    }
+  protected readonly completedExpanded = computed<boolean>(() =>
+    pageHelpers.isCompletedExpanded(
+      this.completedChoice(),
+      this.checklists().active.length
+    )
+  );
+
+  /** The subtitle introduces the page only while no card is on screen. */
+  protected readonly showSubtitle = computed<boolean>(
+    () =>
+      !pageHelpers.hasVisibleCard(this.checklists(), this.completedExpanded())
+  );
+
+  protected readonly shownCompleted = computed<readonly IAssignmentView[]>(() =>
+    pageHelpers.previewCompleted(
+      this.checklists().completed,
+      this.showAllCompleted()
+    )
   );
 
   ngOnInit(): void {
@@ -202,27 +197,20 @@ export class DashboardPageComponent implements OnInit {
     this.dutsRefreshRequests$.next();
   }
 
-  protected selectTab(tab: AssignmentStateTab): void {
-    this.selectedTab.set(tab);
+  protected toggleCompleted(): void {
+    this.completedChoice.set(!this.completedExpanded());
   }
 
-  protected onTabKeydown(event: KeyboardEvent, currentIndex: number): void {
-    const total = this.stateTabs.length;
-    let nextIndex = -1;
-    if (event.key === 'ArrowRight') {
-      nextIndex = (currentIndex + 1) % total;
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (currentIndex - 1 + total) % total;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = total - 1;
-    } else {
-      return;
-    }
-    event.preventDefault();
-    this.selectedTab.set(this.stateTabs[nextIndex].state);
-    this.tabButtons?.get(nextIndex)?.nativeElement.focus();
+  /**
+   * Reveals every completed checklist. Focus moves to the title of the first
+   * newly shown card, without scrolling, so the view stays where it was.
+   */
+  protected showEveryCompleted(): void {
+    const firstNewIndex = this.shownCompleted().length;
+    this.completedCards.changes
+      .pipe(take(1), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.completedCards.get(firstNewIndex)?.focusTitle());
+    this.showAllCompleted.set(true);
   }
 
   protected onDeviceChange(device: string): void {
@@ -233,16 +221,14 @@ export class DashboardPageComponent implements OnInit {
     if (!this.dutsLoaded() || this.duts().length === 0) {
       return null;
     }
-    const key = normalizeDeviceKey(assignment.board, assignment.model);
-    return this.deviceDutReadiness().get(key)?.ready ?? 0;
+    return this.deviceDutReadiness().get(deviceKeyOf(assignment))?.ready ?? 0;
   }
 
   protected getTotalDutCount(assignment: IAssignmentView): number | null {
     if (!this.dutsLoaded() || this.duts().length === 0) {
       return null;
     }
-    const key = normalizeDeviceKey(assignment.board, assignment.model);
-    return this.deviceDutReadiness().get(key)?.total ?? 0;
+    return this.deviceDutReadiness().get(deviceKeyOf(assignment))?.total ?? 0;
   }
 
   protected trackAssignment(
@@ -313,7 +299,7 @@ export class DashboardPageComponent implements OnInit {
         map(forceRefresh => {
           const requestId = ++this.activeRequestId;
           this.isLoading.set(true);
-          this.errorMessage.set('');
+          this.loadError.set(NO_LOAD_ERROR);
           return {forceRefresh, requestId};
         }),
         switchMap(({forceRefresh, requestId}) =>
@@ -321,11 +307,11 @@ export class DashboardPageComponent implements OnInit {
             // switchMap unsubscribes superseded requests, so only the latest
             // request can reach catchError.
             catchError(err => {
-              this.errorMessage.set(
-                extractErrorMessage(
+              this.loadError.set(
+                extractFriendlyError(
                   err,
-                  LOAD_PRESETS_FALLBACK_ERROR,
-                  LOAD_PRESETS_TIMEOUT_ERROR
+                  pageHelpers.LOAD_CHECKLISTS_FALLBACK_ERROR,
+                  pageHelpers.LOAD_CHECKLISTS_TIMEOUT_ERROR
                 )
               );
               return of(null);
@@ -346,7 +332,9 @@ export class DashboardPageComponent implements OnInit {
         // Only a successful response counts as loaded: after a failed initial
         // load, Retry must show the loading state rather than an empty list.
         this.hasLoaded.set(true);
-        this.assignments.set(resp.assignments);
+        this.assignments.set(
+          pageHelpers.dropUpcomingChecklists(resp.assignments)
+        );
         this.lastUpdatedTime.set(resp.lastUpdatedTime);
         this.stale.set(resp.stale);
         this.reconcileSelectedDevice();
@@ -362,12 +350,7 @@ export class DashboardPageComponent implements OnInit {
           this.dutsLoading.set(true);
           return this.dashboardService.listEnrolledDuts().pipe(
             catchError(err => {
-              const detail = extractErrorMessage(
-                err,
-                LOAD_DUTS_FALLBACK_ERROR,
-                LOAD_DUTS_TIMEOUT_ERROR
-              ).replace(/\.+$/, '');
-              this.dutsError.set(`Couldn't load enrolled DUTs: ${detail}.`);
+              this.dutsError.set(pageHelpers.formatDutsLoadError(err));
               return of(null);
             }),
             finalize(() => this.dutsLoading.set(false))
@@ -393,21 +376,6 @@ export class DashboardPageComponent implements OnInit {
   }
 }
 
-function normalizeDeviceKey(board: string, model: string): string {
-  return formatDeviceKey(
-    (board ?? '').trim().toLowerCase(),
-    (model ?? '').trim().toLowerCase()
-  );
-}
-
-/**
- * Maps an assignment state to its tab. Unknown (future) states are grouped
- * under Active so they never silently disappear; their cards render a
- * degraded, non-launchable state badge.
- */
-function toStateTab(state: string): AssignmentStateTab {
-  if (state === 'COMPLETED' || state === 'UPCOMING') {
-    return state;
-  }
-  return 'ACTIVE';
+function deviceKeyOf(assignment: IAssignmentView): string {
+  return pageHelpers.normalizeDeviceKey(assignment.board, assignment.model);
 }

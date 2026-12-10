@@ -1,3 +1,5 @@
+export {extractFriendlyError, IFriendlyError} from './preset-errors';
+
 export type PresetTab =
   | 'SUITE'
   | 'TEST'
@@ -7,8 +9,6 @@ export type PresetTab =
   | 'UNKNOWN';
 
 export type PresetTestBuild = 'NONE' | 'OPTIONAL' | 'REQUIRED' | 'UNKNOWN';
-
-export type AssignmentStateTab = 'ACTIVE' | 'COMPLETED' | 'UPCOMING';
 
 export type AssignmentSelection = 'ALL' | 'PENDING_AND_INCOMPLETE';
 
@@ -160,27 +160,23 @@ export function getBulkSkipReason(preset: IPresetView): string | null {
   return null;
 }
 
+/** Shown for presets the server reports as not launchable. */
+export const NOT_LAUNCHABLE_REASON =
+  "Can't be launched from this dashboard. Contact your Google support " +
+  'team if you need to run it.';
+
 /**
- * Explains why an individual preset cannot be launched.
+ * Explains why a preset of `assignment` that is not launchable cannot be
+ * launched: because of the checklist'''s state, or else for the generic reason.
  */
-export function getNonLaunchableReason(
-  assignment: IAssignmentView,
-  preset: IPresetView
-): string {
+export function getNonLaunchableReason(assignment: IAssignmentView): string {
   if (assignment.state === 'UPCOMING') {
-    return 'Upcoming checklist cannot be launched until it becomes active.';
+    return "This checklist isn't active yet.";
   }
   if (assignment.state !== 'ACTIVE' && assignment.state !== 'COMPLETED') {
-    const state = assignment.state || 'UNKNOWN';
-    return `Assignment state "${state}" is not launchable.`;
+    return "This checklist can't be launched right now.";
   }
-  if (preset.tab === 'UNKNOWN') {
-    return 'Preset runner or OS type is not supported by this Satlab version. Update Satlab to run.';
-  }
-  // The server derives `launchable` from several checks (OS type, flag policy,
-  // DUT selection) that are not individually exposed, so do not guess which
-  // one failed.
-  return 'Unsupported on this Satlab version. Update Satlab to run.';
+  return NOT_LAUNCHABLE_REASON;
 }
 
 /** gRPC status code DEADLINE_EXCEEDED. */

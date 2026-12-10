@@ -47,14 +47,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   }
 }
 
-.preset-version {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 18px;
-  color: #5f6368;
-  font-variant-numeric: tabular-nums;
-}
-
 .type-chip {
   display: inline-flex;
   align-items: center;
@@ -67,32 +59,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   font-size: 11.5px;
   font-weight: 500;
   line-height: 18px;
-}
-
-.type-chip-muted {
-  color: #5f6368;
-}
-
-.type-chip-warn {
-  background-color: #fffbeb;
-  border-color: #f2dca0;
-  color: #9a5700;
-}
-
-.meta-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  line-height: 18px;
-  color: #5f6368;
-}
-
-.meta-icon {
-  font-size: 14px;
-  width: 14px;
-  height: 14px;
-  line-height: 14px;
 }
 
 .preset-desc {

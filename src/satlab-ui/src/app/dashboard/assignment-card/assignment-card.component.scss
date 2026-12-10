@@ -36,6 +36,17 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   line-height: 22px;
   letter-spacing: -0.01em;
   color: #1f2328;
+
+  // Focused from code (after "Show all"); ring only for keyboard users.
+  &:focus {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
 }
 
 .status-badge {
@@ -64,16 +75,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   flex-shrink: 0;
 }
 
-.state-active {
-  background-color: #e8f0fe;
-  border: 1px solid rgba(26, 115, 232, 0.18);
-  color: #1967d2;
-
-  .status-dot {
-    background-color: #1a73e8;
-  }
-}
-
 .state-completed {
   background-color: #e6f4ea;
   border: 1px solid rgba(30, 142, 62, 0.18);
@@ -84,7 +85,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   }
 }
 
-.state-upcoming,
 .state-unknown {
   background-color: #f1f3f4;
   border: 1px solid rgba(95, 99, 104, 0.16);
@@ -108,7 +108,7 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
 }
 
 .dut-readiness-warn {
-  color: #b06000;
+  color: #9a5700;
   font-weight: 500;
 }
 
@@ -140,7 +140,7 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   }
 }
 
-.run-all-btn-supplemental {
+.run-all-btn-extra {
   height: 36px;
   padding: 0 14px 0 11px;
   border-radius: 8px;
@@ -221,21 +221,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   height: 18px;
   line-height: 18px;
   margin-right: 3px;
-}
-
-.upcoming-header-note {
-  font-size: 12.5px;
-  line-height: 18px;
-  color: #5f6368;
-}
-
-.notice-icon {
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  line-height: 16px;
-  color: #5f6368;
-  flex-shrink: 0;
 }
 
 .empty-presets {

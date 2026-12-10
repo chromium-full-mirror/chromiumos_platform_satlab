@@ -14,19 +14,9 @@ import {
   getNonLaunchableReason,
   IAssignmentView,
   IPresetView,
-  PresetTab,
 } from '../../models/presets';
 
 let nextCheckboxId = 0;
-
-const TAB_LABELS: Readonly<Record<PresetTab, string>> = {
-  SUITE: 'Suite',
-  TEST: 'Test',
-  TESTPLAN: 'Testplan',
-  AVL: 'AVL',
-  LABQUAL: 'LabQual',
-  UNKNOWN: 'Unsupported',
-};
 
 @Component({
   selector: 'app-preset-row',
@@ -55,10 +45,6 @@ export class PresetRowComponent {
   @Output() readonly runPreset = new EventEmitter<IPresetView>();
   @Output() readonly toggleSelect = new EventEmitter<void>();
 
-  get isUpcoming(): boolean {
-    return this.assignment.state === 'UPCOMING';
-  }
-
   /**
    * Whether the Run action is available. Degrades safely for assignment states
    * this UI does not know about (only ACTIVE and COMPLETED are launchable),
@@ -71,22 +57,13 @@ export class PresetRowComponent {
     );
   }
 
-  get hasKnownTab(): boolean {
-    return this.preset.tab !== 'UNKNOWN';
-  }
-
-  get tabLabel(): string {
-    return TAB_LABELS[this.preset.tab] ?? 'Unsupported';
-  }
-
-  get showRowDisabledReason(): boolean {
-    return !this.canLaunch && !this.isUpcoming;
+  /** LabQual is the only runner type that changes how a preset is run. */
+  get isLabqual(): boolean {
+    return this.preset.tab === 'LABQUAL';
   }
 
   get disabledReason(): string {
-    return this.canLaunch
-      ? ''
-      : getNonLaunchableReason(this.assignment, this.preset);
+    return this.canLaunch ? '' : getNonLaunchableReason(this.assignment);
   }
 
   onToggleSelect(): void {

@@ -165,52 +165,36 @@ describe('presets models & helpers', () => {
 
   describe('getNonLaunchableReason', () => {
     it('explains UPCOMING assignments regardless of preset tab', () => {
-      expect(
-        getNonLaunchableReason(
-          makeAssignment({state: 'UPCOMING'}),
-          makePreset({launchable: false, tab: 'UNKNOWN'})
-        )
-      ).toBe('Upcoming checklist cannot be launched until it becomes active.');
+      expect(getNonLaunchableReason(makeAssignment({state: 'UPCOMING'}))).toBe(
+        "This checklist isn't active yet."
+      );
     });
 
     it('falls back to UNKNOWN for an empty assignment state', () => {
-      expect(
-        getNonLaunchableReason(makeAssignment({state: ''}), makePreset())
-      ).toBe('Assignment state "UNKNOWN" is not launchable.');
+      expect(getNonLaunchableReason(makeAssignment({state: ''}))).toBe(
+        "This checklist can't be launched right now."
+      );
     });
 
     it('names unrecognized assignment states verbatim (case-sensitive)', () => {
-      expect(
-        getNonLaunchableReason(
-          makeAssignment({state: 'ARCHIVED'}),
-          makePreset({launchable: false})
-        )
-      ).toBe('Assignment state "ARCHIVED" is not launchable.');
-      expect(
-        getNonLaunchableReason(makeAssignment({state: 'active'}), makePreset())
-      ).toBe('Assignment state "active" is not launchable.');
+      expect(getNonLaunchableReason(makeAssignment({state: 'ARCHIVED'}))).toBe(
+        "This checklist can't be launched right now."
+      );
+      expect(getNonLaunchableReason(makeAssignment({state: 'active'}))).toBe(
+        "This checklist can't be launched right now."
+      );
     });
 
-    it('explains unknown vs known runners on ACTIVE and COMPLETED assignments without guessing flags', () => {
+    it('gives one generic reason on ACTIVE and COMPLETED assignments', () => {
       for (const state of ['ACTIVE', 'COMPLETED']) {
-        expect(
-          getNonLaunchableReason(
-            makeAssignment({state}),
-            makePreset({launchable: false, tab: 'UNKNOWN'})
-          )
-        )
+        const reason = getNonLaunchableReason(makeAssignment({state}));
+        expect(reason)
           .withContext(state)
           .toBe(
-            'Preset runner or OS type is not supported by this Satlab version. Update Satlab to run.'
+            "Can't be launched from this dashboard. Contact your Google " +
+              'support team if you need to run it.'
           );
-        const knownReason = getNonLaunchableReason(
-          makeAssignment({state}),
-          makePreset({launchable: false, tab: 'SUITE'})
-        );
-        expect(knownReason)
-          .withContext(state)
-          .toBe('Unsupported on this Satlab version. Update Satlab to run.');
-        expect(knownReason).not.toContain('flags');
+        expect(reason).not.toContain('flags');
       }
     });
   });

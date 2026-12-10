@@ -5,10 +5,18 @@
   <div class="card-header flex flex-wrap items-center justify-between gap-4">
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-center gap-2.5">
-        <h2 class="card-title m-0">{{ assignment.displayName }}</h2>
+        <h2
+          #titleEl
+          class="card-title m-0"
+          tabindex="-1"
+          [attr.aria-level]="headingLevel === 2 ? null : headingLevel"
+        >
+          {{ assignment.displayName }}
+        </h2>
         <span
+          *ngIf="showStateBadge"
           class="status-badge"
-          [ngClass]="stateBadgeClass"
+          [ngClass]="isCompleted ? 'state-completed' : 'state-unknown'"
           data-testid="assignment-state-badge"
         >
           <mat-icon *ngIf="isCompleted; else statusDotTpl" class="status-check">
@@ -35,42 +43,44 @@
             {{ dutReadinessLabel }}
           </span>
         </ng-container>
-        <span class="meta-sep" aria-hidden="true">&middot;</span>
-        <span>Cycle {{ assignment.cycle }}</span>
-        <span class="meta-sep" aria-hidden="true">&middot;</span>
-        <span>OS build {{ osBuildLabel }}</span>
-        <span class="meta-sep" aria-hidden="true">&middot;</span>
-        <span>
-          {{ assignment.presets.length }}
-          {{ assignment.presets.length === 1 ? 'preset' : 'presets' }}
-        </span>
+        <ng-container *ngIf="showCycle">
+          <span class="meta-sep" aria-hidden="true">&middot;</span>
+          <span data-testid="assignment-cycle">Cycle {{ assignment.cycle }}</span>
+        </ng-container>
+        <ng-container *ngIf="assignment.osBuild">
+          <span class="meta-sep" aria-hidden="true">&middot;</span>
+          <span data-testid="assignment-os-build">OS build {{ assignment.osBuild }}</span>
+        </ng-container>
       </div>
     </div>
 
-    <div
-      *ngIf="isUpcoming; else runActionTpl"
-      class="upcoming-header-note flex items-center gap-1.5"
-      data-testid="upcoming-notice"
+    <!-- Focusable while the button is disabled so keyboard users can still
+         read why it is unavailable. -->
+    <span
+      *ngIf="isSelectionEnabled()"
+      [matTooltip]="runAllDisabledReason"
+      [matTooltipDisabled]="canRunAll"
+      [attr.tabindex]="canRunAll ? null : 0"
+      class="action-tooltip"
+      data-testid="run-all-tooltip"
     >
-      <mat-icon class="notice-icon">schedule</mat-icon>
-      <span>Runs unlock when active</span>
-    </div>
-
-    <ng-template #runActionTpl>
-      <!-- Focusable while the button is disabled so keyboard users can still
-           read why it is unavailable. -->
-      <span
-        *ngIf="isSelectionEnabled()"
-        [matTooltip]="runAllTooltip"
-        [attr.tabindex]="canRunAll ? null : 0"
-        class="action-tooltip"
-        data-testid="run-all-tooltip"
+      <button
+        *ngIf="isCompleted; else primaryRunAllTpl"
+        mat-stroked-button
+        type="button"
+        class="run-all-btn-extra"
+        [disabled]="!canRunAll"
+        (click)="onRunAllClick()"
+        data-testid="run-all-btn"
       >
+        <mat-icon class="action-icon">play_arrow</mat-icon>
+        {{ runAllButtonLabel }}
+      </button>
+      <ng-template #primaryRunAllTpl>
         <button
-          *ngIf="isCompleted; else primaryRunAllTpl"
-          mat-stroked-button
+          mat-flat-button
           type="button"
-          class="run-all-btn-supplemental"
+          class="run-all-btn"
           [disabled]="!canRunAll"
           (click)="onRunAllClick()"
           data-testid="run-all-btn"
@@ -78,21 +88,8 @@
           <mat-icon class="action-icon">play_arrow</mat-icon>
           {{ runAllButtonLabel }}
         </button>
-        <ng-template #primaryRunAllTpl>
-          <button
-            mat-flat-button
-            type="button"
-            class="run-all-btn"
-            [disabled]="!canRunAll"
-            (click)="onRunAllClick()"
-            data-testid="run-all-btn"
-          >
-            <mat-icon class="action-icon">play_arrow</mat-icon>
-            {{ runAllButtonLabel }}
-          </button>
-        </ng-template>
-      </span>
-    </ng-template>
+      </ng-template>
+    </span>
   </div>
 
   <div *ngIf="assignment.presets.length > 0; else noPresetsTpl">
@@ -115,10 +112,7 @@
           [for]="selectAllBox.inputId"
           data-testid="select-all-label"
         >
-          <span class="group-title">Run together</span>
-          <span class="meta-sep" aria-hidden="true">&middot;</span>
-          <span class="group-title">{{ bulkEligiblePresets().length }}</span>
-          <span class="meta-sep" aria-hidden="true">&middot;</span>
+          <span class="group-title">Run together ({{ bulkEligiblePresets().length }})</span>
           <span class="group-hint">Shared pool &amp; OS build</span>
         </label>
       </div>
@@ -138,10 +132,7 @@
           data-testid="individual-group-header"
         >
           <span class="group-label">
-            <span class="group-title">Run individually</span>
-            <span class="meta-sep" aria-hidden="true">&middot;</span>
-            <span class="group-title">{{ nonBulkPresets().length }}</span>
-            <span class="meta-sep" aria-hidden="true">&middot;</span>
+            <span class="group-title">Run individually ({{ nonBulkPresets().length }})</span>
             <span class="group-hint">{{ individualGroupHint }}</span>
           </span>
         </div>

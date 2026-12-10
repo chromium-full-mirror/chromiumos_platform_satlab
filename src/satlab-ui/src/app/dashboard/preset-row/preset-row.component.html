@@ -27,19 +27,15 @@
           {{ preset.displayName }}
         </span>
       </ng-template>
-      <span class="preset-version">v{{ preset.presetVersion }}</span>
 
-      <span
-        *ngIf="hasKnownTab"
-        class="type-chip"
-        data-testid="preset-type-chip"
-      >
-        {{ tabLabel }}
+      <span *ngIf="isLabqual" class="type-chip" data-testid="preset-type-chip">
+        LabQual
       </span>
 
       <span
         *ngIf="!preset.signoffRequired"
-        class="type-chip type-chip-muted"
+        class="type-chip"
+        matTooltip="Not required for sign-off"
         data-testid="optional-indicator"
       >
         Optional
@@ -47,28 +43,17 @@
 
       <span
         *ngIf="preset.singleDut"
-        class="meta-item"
+        class="type-chip"
         matTooltip="Runs on a single selected DUT"
         data-testid="single-dut-indicator"
       >
-        <mat-icon class="meta-icon">devices</mat-icon>
         1 DUT
       </span>
 
       <span
-        *ngIf="preset.overridden"
-        class="meta-item"
-        matTooltip="Preset flags include device-specific overrides for this assignment"
-        data-testid="overridden-indicator"
-      >
-        <mat-icon class="meta-icon">tune</mat-icon>
-        Overridden
-      </span>
-
-      <span
         *ngIf="preset.testBuild === 'REQUIRED'"
-        class="type-chip type-chip-warn"
-        matTooltip="Requires specifying a test build ID at launch"
+        class="type-chip"
+        matTooltip="Requires a test build ID when launching"
         data-testid="test-build-required-chip"
       >
         Test build required
@@ -80,7 +65,7 @@
     </p>
 
     <div
-      *ngIf="showRowDisabledReason"
+      *ngIf="!canLaunch"
       class="disabled-reason mt-1.5 flex items-center gap-1.5"
       data-testid="non-launchable-reason"
     >
@@ -89,7 +74,7 @@
     </div>
   </div>
 
-  <div *ngIf="!isUpcoming" class="shrink-0">
+  <div class="shrink-0">
     <!-- Disabled buttons cannot receive focus, so make the tooltip wrapper
          focusable while disabled to expose the reason to keyboard users. -->
     <span

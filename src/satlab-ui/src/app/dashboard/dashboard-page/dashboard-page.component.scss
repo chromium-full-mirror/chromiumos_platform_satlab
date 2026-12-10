@@ -140,73 +140,6 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   }
 }
 
-.toolbar-row {
-  min-height: 40px;
-}
-
-.state-tabs {
-  height: 40px;
-  background-color: #eaeef3;
-  border: 1px solid #dfe4eb;
-  padding: 3px;
-  border-radius: 8px;
-  box-sizing: border-box;
-}
-
-.state-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 13px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: #57606a;
-  font-family: $font-family;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease,
-    box-shadow 150ms ease;
-
-  &:hover {
-    color: #1f2328;
-  }
-
-  &:focus-visible {
-    outline: 2px solid #1a73e8;
-    outline-offset: -2px;
-  }
-}
-
-.state-tab-active {
-  background-color: #ffffff;
-  color: #1a73e8;
-  box-shadow: 0 1px 2px rgba(60, 64, 67, 0.12),
-    0 0 0 1px rgba(60, 64, 67, 0.04);
-}
-
-.tab-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 9999px;
-  font-size: 11.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  background-color: #dde2e9;
-  color: #57606a;
-}
-
-.tab-count-active {
-  background-color: #e8f0fe;
-  color: #1967d2;
-}
-
 .device-prefix {
   font-size: 13px;
   font-weight: 400;
@@ -308,5 +241,41 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
 
 .empty-desc {
   font-size: 13px;
+  color: #5f6368;
+}
+
+.no-active-note {
+  font-size: 13px;
+  line-height: 20px;
+  color: #5f6368;
+}
+
+.completed-toggle {
+  margin-left: -6px;
+  padding: 4px 8px 4px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #3c4043;
+  font-family: $font-family;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+
+  &:hover {
+    background-color: #eaeef3;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 2px;
+  }
+}
+
+.completed-chevron {
+  font-size: 20px;
+  width: 20px;
+  height: 20px;
+  line-height: 20px;
   color: #5f6368;
 }

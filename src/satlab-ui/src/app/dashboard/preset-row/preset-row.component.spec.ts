@@ -1,7 +1,15 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatTooltip} from '@angular/material/tooltip';
+import {By} from '@angular/platform-browser';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {IAssignmentView, IPresetView, PresetTab} from '../../models/presets';
 import {PresetRowComponent} from './preset-row.component';
+
+const NOT_ACTIVE_YET_REASON = "This checklist isn't active yet.";
+const UNKNOWN_STATE_REASON = "This checklist can't be launched right now.";
+const NOT_LAUNCHABLE_REASON =
+  "Can't be launched from this dashboard. Contact your Google support " +
+  'team if you need to run it.';
 
 function makeAssignment(
   overrides: Partial<IAssignmentView> = {}
@@ -61,6 +69,32 @@ describe('PresetRowComponent', () => {
     return el.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
   }
 
+  function runButton(el: HTMLElement): HTMLButtonElement | null {
+    return query(el, 'run-preset-btn') as HTMLButtonElement | null;
+  }
+
+  /** The tooltip directive on the element with `testId`, or null if none. */
+  function tooltipOf(testId: string): MatTooltip | null {
+    const debugEl = fixture.debugElement.query(
+      By.css(`[data-testid="${testId}"]`)
+    );
+    return debugEl?.injector.get(MatTooltip, null) ?? null;
+  }
+
+  /** Text of the visible reason next to a row that cannot be launched. */
+  function rowReason(el: HTMLElement): string | undefined {
+    return query(el, 'non-launchable-reason')
+      ?.querySelector('span')
+      ?.textContent?.trim();
+  }
+
+  /** Trimmed texts of every chip in the row, in DOM order. */
+  function chipTexts(el: HTMLElement): string[] {
+    return Array.from(el.querySelectorAll('.type-chip')).map(
+      chip => chip.textContent?.trim() ?? ''
+    );
+  }
+
   function collectEmits(): IPresetView[] {
     const emitted: IPresetView[] = [];
     component.runPreset.subscribe(p => emitted.push(p));
@@ -73,152 +107,200 @@ describe('PresetRowComponent', () => {
     }).compileComponents();
   });
 
-  it('renders title, zero-noise metadata, exception cue, and emits runPreset on click', () => {
-    const preset = makePreset({singleDut: true, testBuild: 'REQUIRED'});
+  it('renders title, description and row signals without version, type or override noise, and emits runPreset on click', () => {
+    const preset = makePreset({
+      presetVersion: 7,
+      overridden: true,
+      singleDut: true,
+      testBuild: 'REQUIRED',
+    });
     const el = render(makeAssignment(), preset);
 
-    expect(el.textContent).toContain('CTS Core');
-    expect(el.textContent).toContain('v2');
-    expect(query(el, 'preset-type-chip')?.textContent?.trim()).toBe('Suite');
+    expect(query(el, 'preset-title')?.textContent?.trim()).toBe('CTS Core');
+    expect(el.querySelector('.preset-desc')?.textContent?.trim()).toBe(
+      'Runs core CTS suite'
+    );
+    expect(chipTexts(el)).toEqual(['1 DUT', 'Test build required']);
+    expect(el.textContent).not.toContain('v7');
+    expect(el.textContent).not.toMatch(/\bv\d/);
+    expect(el.textContent).not.toContain('Suite');
+    expect(el.textContent).not.toContain('Overridden');
     expect(el.textContent).not.toContain('Unsupported');
     expect(el.textContent).not.toContain('Sign-off');
+    expect(el.textContent).not.toMatch(/unlock/i);
+    expect(query(el, 'preset-type-chip')).toBeNull();
+    expect(query(el, 'overridden-indicator')).toBeNull();
     expect(query(el, 'optional-indicator')).toBeNull();
-    expect(query(el, 'single-dut-indicator')?.textContent).toContain('1 DUT');
-    expect(query(el, 'test-build-required-chip')?.textContent).toContain(
-      'Test build required'
-    );
-    expect(query(el, 'overridden-indicator')?.textContent).toContain(
-      'Overridden'
-    );
-    expect(el.textContent).toContain('Runs core CTS suite');
     expect(query(el, 'non-launchable-reason')).toBeNull();
 
     const emitted = collectEmits();
-    const runBtn = query(el, 'run-preset-btn') as HTMLButtonElement | null;
-    expect(runBtn?.disabled).toBeFalse();
-    runBtn?.click();
+    expect(runButton(el)?.disabled).toBeFalse();
+    runButton(el)?.click();
     expect(emitted).toEqual([preset]);
   });
 
-  describe('tab labels and type chip', () => {
-    const cases: ReadonlyArray<[PresetTab, string]> = [
-      ['SUITE', 'Suite'],
-      ['TEST', 'Test'],
-      ['TESTPLAN', 'Testplan'],
-      ['AVL', 'AVL'],
-      ['LABQUAL', 'LabQual'],
+  describe('type chip', () => {
+    const hiddenTabs: readonly PresetTab[] = [
+      'SUITE',
+      'TEST',
+      'TESTPLAN',
+      'AVL',
+      'UNKNOWN',
+      'FUTURE_TAB' as unknown as PresetTab,
     ];
 
-    for (const [tab, label] of cases) {
-      it(`renders "${label}" type chip for ${tab} tab`, () => {
+    for (const tab of hiddenTabs) {
+      it(`renders no type chip for the ${tab} tab`, () => {
         const el = render(makeAssignment(), makePreset({tab}));
 
-        expect(component.tabLabel).toBe(label);
-        expect(component.hasKnownTab).toBeTrue();
-        expect(query(el, 'preset-type-chip')?.textContent?.trim()).toBe(label);
+        expect(component.isLabqual).toBeFalse();
+        expect(query(el, 'preset-type-chip')).toBeNull();
+        expect(chipTexts(el)).toEqual([]);
+        expect(el.textContent).not.toMatch(
+          /Suite|\bTest\b|Testplan|AVL|Unsupported/
+        );
+        expect(query(el, 'preset-title')?.textContent?.trim()).toBe('CTS Core');
       });
     }
 
-    it('explains an UNKNOWN tab with a calm neutral note instead of chips', () => {
-      const el = render(
-        makeAssignment({state: 'ACTIVE'}),
-        makePreset({launchable: false, tab: 'UNKNOWN'})
-      );
+    it('renders the neutral "LabQual" chip only for the LABQUAL tab', () => {
+      const el = render(makeAssignment(), makePreset({tab: 'LABQUAL'}));
 
-      expect(component.tabLabel).toBe('Unsupported');
-      expect(component.hasKnownTab).toBeFalse();
-      expect(query(el, 'preset-type-chip')).toBeNull();
-      expect(query(el, 'non-launchable-reason')?.textContent).toContain(
-        'Preset runner or OS type is not supported by this Satlab version'
-      );
-      expect(
-        query(el, 'non-launchable-reason')?.querySelector('mat-icon')?.className
-      ).toContain('reason-icon');
-      expect(el.querySelector('.type-chip-unsupported')).toBeNull();
+      const chip = query(el, 'preset-type-chip');
+      expect(component.isLabqual).toBeTrue();
+      expect(chip?.textContent?.trim()).toBe('LabQual');
+      expect(chip?.classList.contains('type-chip')).toBeTrue();
+      expect(chip?.classList.contains('type-chip-warn')).toBeFalse();
+      expect(tooltipOf('preset-type-chip')).toBeNull();
+      expect(chipTexts(el)).toEqual(['LabQual']);
     });
 
-    it('hides the type chip for an UNKNOWN tab the server marks launchable', () => {
+    it('keeps the LabQual chip on a LabQual preset that is not launchable', () => {
+      const el = render(
+        makeAssignment(),
+        makePreset({tab: 'LABQUAL', launchable: false})
+      );
+
+      expect(query(el, 'preset-type-chip')?.textContent?.trim()).toBe(
+        'LabQual'
+      );
+      expect(rowReason(el)).toBe(NOT_LAUNCHABLE_REASON);
+    });
+  });
+
+  describe('canLaunch and disabled reason', () => {
+    it('is true for launchable presets on ACTIVE assignments', () => {
+      const el = render(makeAssignment({state: 'ACTIVE'}), makePreset());
+
+      expect(component.canLaunch).toBeTrue();
+      expect(component.disabledReason).toBe('');
+      expect(query(el, 'non-launchable-reason')).toBeNull();
+      expect(runButton(el)?.disabled).toBeFalse();
+    });
+
+    it('is true for launchable presets on COMPLETED assignments', () => {
+      const el = render(makeAssignment({state: 'COMPLETED'}), makePreset());
+
+      expect(component.canLaunch).toBeTrue();
+      expect(component.disabledReason).toBe('');
+      expect(query(el, 'non-launchable-reason')).toBeNull();
+      expect(runButton(el)?.disabled).toBeFalse();
+    });
+
+    it('is true for an UNKNOWN tab the server marks launchable', () => {
       const el = render(
         makeAssignment({state: 'ACTIVE'}),
         makePreset({launchable: true, tab: 'UNKNOWN'})
       );
 
       expect(component.canLaunch).toBeTrue();
-      expect(component.showRowDisabledReason).toBeFalse();
-      expect(query(el, 'preset-type-chip')).toBeNull();
       expect(query(el, 'non-launchable-reason')).toBeNull();
+      expect(runButton(el)?.disabled).toBeFalse();
     });
 
-    it('falls back to "Unsupported" label for tabs missing from the label map', () => {
-      render(
-        makeAssignment(),
-        makePreset({tab: 'FUTURE_TAB' as unknown as PresetTab})
-      );
-
-      expect(component.tabLabel).toBe('Unsupported');
-      expect(component.hasKnownTab).toBeTrue();
-    });
-  });
-
-  describe('canLaunch', () => {
-    it('is true for launchable presets on ACTIVE assignments', () => {
-      render(makeAssignment({state: 'ACTIVE'}), makePreset());
-      expect(component.canLaunch).toBeTrue();
-      expect(component.disabledReason).toBe('');
-    });
-
-    it('is true for launchable presets on COMPLETED assignments', () => {
-      render(makeAssignment({state: 'COMPLETED'}), makePreset());
-      expect(component.canLaunch).toBeTrue();
-      expect(component.showRowDisabledReason).toBeFalse();
-    });
-
-    it('is false for UPCOMING assignments even when preset is launchable', () => {
-      render(makeAssignment({state: 'UPCOMING'}), makePreset());
-      expect(component.canLaunch).toBeFalse();
-      expect(component.isUpcoming).toBeTrue();
-      expect(component.showRowDisabledReason).toBeFalse();
-      expect(component.disabledReason).toBe(
-        'Upcoming checklist cannot be launched until it becomes active.'
-      );
-    });
-
-    it('is false for unknown "PAUSED" state even when preset is launchable', () => {
+    it('keeps a disabled Run button with the "not active yet" reason on UPCOMING checklists', () => {
       const el = render(
-        makeAssignment({state: 'PAUSED'}),
+        makeAssignment({state: 'UPCOMING'}),
         makePreset({launchable: true})
       );
 
       expect(component.canLaunch).toBeFalse();
-      expect(component.isUpcoming).toBeFalse();
-      expect(component.showRowDisabledReason).toBeTrue();
-      expect(component.disabledReason).toBe(
-        'Assignment state "PAUSED" is not launchable.'
+      expect(component.disabledReason).toBe(NOT_ACTIVE_YET_REASON);
+      expect(rowReason(el)).toBe(NOT_ACTIVE_YET_REASON);
+      expect(runButton(el)?.disabled).toBeTrue();
+      expect(tooltipOf('run-preset-tooltip')?.message).toBe(
+        NOT_ACTIVE_YET_REASON
       );
-      const runBtn = query(el, 'run-preset-btn') as HTMLButtonElement | null;
-      expect(runBtn?.disabled).toBeTrue();
-      expect(query(el, 'non-launchable-reason')?.textContent).toContain(
-        'Assignment state "PAUSED" is not launchable.'
-      );
+      expect(el.textContent).not.toMatch(/unlock/i);
+      expect(el.textContent).not.toContain('Upcoming');
     });
 
-    it('is false for empty state even when preset is launchable', () => {
+    it('uses the "not active yet" reason for a non-launchable preset on an UPCOMING checklist', () => {
       const el = render(
-        makeAssignment({state: ''}),
-        makePreset({launchable: true})
+        makeAssignment({state: 'UPCOMING'}),
+        makePreset({launchable: false, tab: 'LABQUAL'})
       );
 
-      expect(component.canLaunch).toBeFalse();
-      expect(component.disabledReason).toBe(
-        'Assignment state "UNKNOWN" is not launchable.'
+      expect(rowReason(el)).toBe(NOT_ACTIVE_YET_REASON);
+      expect(runButton(el)?.disabled).toBeTrue();
+      expect(query(el, 'preset-type-chip')?.textContent?.trim()).toBe(
+        'LabQual'
       );
-      const runBtn = query(el, 'run-preset-btn') as HTMLButtonElement | null;
-      expect(runBtn?.disabled).toBeTrue();
     });
 
-    it('is false when preset is not launchable on an ACTIVE assignment', () => {
-      render(makeAssignment(), makePreset({launchable: false}));
-      expect(component.canLaunch).toBeFalse();
+    for (const state of ['PAUSED', '', 'toString']) {
+      it(`is false for unknown state "${state}" without printing the raw state`, () => {
+        const el = render(
+          makeAssignment({state}),
+          makePreset({launchable: true})
+        );
+
+        expect(component.canLaunch).toBeFalse();
+        expect(component.disabledReason).toBe(UNKNOWN_STATE_REASON);
+        expect(rowReason(el)).toBe(UNKNOWN_STATE_REASON);
+        expect(runButton(el)?.disabled).toBeTrue();
+        expect(tooltipOf('run-preset-tooltip')?.message).toBe(
+          UNKNOWN_STATE_REASON
+        );
+        expect(el.textContent).not.toContain('PAUSED');
+        expect(el.textContent).not.toContain('UNKNOWN');
+      });
+    }
+
+    for (const tab of ['SUITE', 'UNKNOWN'] as const) {
+      it(`explains a non-launchable ${tab} preset on an ACTIVE checklist with the generic reason`, () => {
+        const el = render(
+          makeAssignment({state: 'ACTIVE'}),
+          makePreset({launchable: false, tab})
+        );
+
+        expect(component.canLaunch).toBeFalse();
+        expect(component.disabledReason).toBe(NOT_LAUNCHABLE_REASON);
+        expect(rowReason(el)).toBe(NOT_LAUNCHABLE_REASON);
+        expect(
+          query(el, 'non-launchable-reason')?.querySelector('mat-icon')
+            ?.className
+        ).toContain('reason-icon');
+        expect(runButton(el)?.disabled).toBeTrue();
+        expect(rowReason(el)).toBe(
+          "Can't be launched from this dashboard. Contact your Google " +
+            'support team if you need to run it.'
+        );
+        expect(el.textContent).not.toContain('support contact');
+        expect(el.textContent).not.toContain('Update Satlab');
+        expect(el.textContent).not.toContain('Unsupported');
+        expect(el.querySelector('.type-chip-unsupported')).toBeNull();
+      });
+    }
+
+    it('uses the generic reason for a non-launchable preset on a COMPLETED checklist', () => {
+      const el = render(
+        makeAssignment({state: 'COMPLETED'}),
+        makePreset({launchable: false})
+      );
+
+      expect(rowReason(el)).toBe(NOT_LAUNCHABLE_REASON);
+      expect(runButton(el)?.disabled).toBeTrue();
     });
   });
 
@@ -235,7 +317,7 @@ describe('PresetRowComponent', () => {
     it('does not emit when the disabled Run button is clicked via the DOM', () => {
       const el = render(makeAssignment(), makePreset({launchable: false}));
       const emitted = collectEmits();
-      const runBtn = query(el, 'run-preset-btn') as HTMLButtonElement;
+      const runBtn = runButton(el)!;
 
       expect(runBtn.disabled).toBeTrue();
       runBtn.click();
@@ -263,45 +345,128 @@ describe('PresetRowComponent', () => {
       expect(emitted).toEqual([preset]);
     });
 
-    it('makes the tooltip wrapper focusable (tabindex="0") only while disabled', () => {
+    it('labels the button "Run" in every state', () => {
+      for (const launchable of [true, false]) {
+        const el = render(makeAssignment(), makePreset({launchable}));
+        const button = runButton(el)?.cloneNode(true) as HTMLButtonElement;
+        button.querySelectorAll('mat-icon').forEach(icon => icon.remove());
+
+        expect(button.textContent?.trim())
+          .withContext(`launchable=${launchable}`)
+          .toBe('Run');
+      }
+    });
+
+    it('makes the tooltip wrapper focusable and explains the reason only while disabled', () => {
       const el = render(makeAssignment(), makePreset({launchable: false}));
       const wrapper = query(el, 'run-preset-tooltip');
 
       expect(wrapper).not.toBeNull();
       expect(wrapper?.getAttribute('tabindex')).toBe('0');
+      expect(tooltipOf('run-preset-tooltip')?.disabled).toBeFalse();
+      expect(tooltipOf('run-preset-tooltip')?.message).toBe(
+        NOT_LAUNCHABLE_REASON
+      );
     });
 
-    it('omits the tabindex attribute on the tooltip wrapper when launchable', () => {
+    it('omits the tabindex attribute and disables the tooltip when launchable', () => {
       const el = render(makeAssignment(), makePreset({launchable: true}));
       const wrapper = query(el, 'run-preset-tooltip');
 
       expect(wrapper).not.toBeNull();
       expect(wrapper?.hasAttribute('tabindex')).toBeFalse();
+      expect(tooltipOf('run-preset-tooltip')?.disabled).toBeTrue();
+      expect(tooltipOf('run-preset-tooltip')?.message).toBe('');
     });
   });
 
   describe('metadata chips', () => {
-    it('shows Optional indicator only when signoffRequired is false', () => {
+    const chipCases: ReadonlyArray<{
+      testId: string;
+      overrides: Partial<IPresetView>;
+      text: string;
+      tooltip: string;
+    }> = [
+      {
+        testId: 'optional-indicator',
+        overrides: {signoffRequired: false},
+        text: 'Optional',
+        tooltip: 'Not required for sign-off',
+      },
+      {
+        testId: 'single-dut-indicator',
+        overrides: {singleDut: true},
+        text: '1 DUT',
+        tooltip: 'Runs on a single selected DUT',
+      },
+      {
+        testId: 'test-build-required-chip',
+        overrides: {testBuild: 'REQUIRED'},
+        text: 'Test build required',
+        tooltip: 'Requires a test build ID when launching',
+      },
+    ];
+
+    for (const {testId, overrides, text, tooltip} of chipCases) {
+      it(`renders the neutral "${text}" chip with its tooltip`, () => {
+        const el = render(makeAssignment(), makePreset(overrides));
+
+        const chip = query(el, testId);
+        expect(chip?.textContent?.trim()).toBe(text);
+        expect(chip?.classList.contains('type-chip')).toBeTrue();
+        expect(chip?.classList.contains('type-chip-warn')).toBeFalse();
+        expect(el.querySelector('.type-chip-warn')).toBeNull();
+        expect(tooltipOf(testId)?.message).toBe(tooltip);
+        expect(tooltipOf(testId)?.disabled).toBeFalse();
+        expect(chipTexts(el)).toEqual([text]);
+      });
+    }
+
+    it('renders every chip together in a fixed order', () => {
       const el = render(
         makeAssignment(),
-        makePreset({testBuild: 'OPTIONAL', signoffRequired: false})
+        makePreset({
+          tab: 'LABQUAL',
+          signoffRequired: false,
+          singleDut: true,
+          testBuild: 'REQUIRED',
+        })
       );
 
-      expect(query(el, 'test-build-required-chip')).toBeNull();
-      expect(query(el, 'optional-indicator')?.textContent?.trim()).toBe(
-        'Optional'
-      );
+      expect(chipTexts(el)).toEqual([
+        'LabQual',
+        'Optional',
+        '1 DUT',
+        'Test build required',
+      ]);
     });
 
-    it('hides overridden and single-DUT indicators when flags are false', () => {
-      const el = render(
-        makeAssignment(),
-        makePreset({overridden: false, singleDut: false, testBuild: 'NONE'})
-      );
+    it('renders no chips for a required multi-DUT preset with an optional or no test build', () => {
+      for (const testBuild of ['OPTIONAL', 'NONE'] as const) {
+        const el = render(
+          makeAssignment(),
+          makePreset({
+            overridden: true,
+            signoffRequired: true,
+            singleDut: false,
+            testBuild,
+          })
+        );
 
-      expect(query(el, 'overridden-indicator')).toBeNull();
-      expect(query(el, 'single-dut-indicator')).toBeNull();
-      expect(query(el, 'test-build-required-chip')).toBeNull();
+        expect(chipTexts(el)).withContext(testBuild).toEqual([]);
+        expect(el.textContent)
+          .withContext(testBuild)
+          .not.toContain('Overridden');
+        expect(el.textContent).withContext(testBuild).not.toContain('Optional');
+        expect(el.textContent).withContext(testBuild).not.toContain('1 DUT');
+        expect(el.textContent)
+          .withContext(testBuild)
+          .not.toContain('Test build required');
+        expect(query(el, 'optional-indicator')).toBeNull();
+        expect(query(el, 'single-dut-indicator')).toBeNull();
+        expect(query(el, 'test-build-required-chip')).toBeNull();
+        expect(query(el, 'overridden-indicator')).toBeNull();
+      }
     });
 
     it('renders description paragraph only when present', () => {
@@ -313,31 +478,6 @@ describe('PresetRowComponent', () => {
       el = render(makeAssignment(), makePreset({description: ''}));
       expect(el.querySelector('.preset-desc')).toBeNull();
     });
-  });
-
-  it('hides Run button without repeating row-level notice on UPCOMING checklists', () => {
-    const el = render(
-      makeAssignment({state: 'UPCOMING'}),
-      makePreset({launchable: false, tab: 'LABQUAL'})
-    );
-
-    expect(query(el, 'run-preset-btn')).toBeNull();
-    expect(query(el, 'run-preset-tooltip')).toBeNull();
-    expect(query(el, 'preset-type-chip')?.textContent?.trim()).toBe('LabQual');
-    expect(query(el, 'non-launchable-reason')).toBeNull();
-  });
-
-  it('keeps the runner type chip and a neutral note when a known-tab preset is not launchable', () => {
-    const el = render(
-      makeAssignment({state: 'ACTIVE'}),
-      makePreset({launchable: false, tab: 'SUITE'})
-    );
-
-    expect(query(el, 'preset-type-chip')?.textContent?.trim()).toBe('Suite');
-    expect(el.querySelector('.type-chip-unsupported')).toBeNull();
-    expect(query(el, 'non-launchable-reason')?.textContent).toContain(
-      'Unsupported on this Satlab version'
-    );
   });
 
   describe('checkbox', () => {
@@ -420,6 +560,7 @@ describe('PresetRowComponent', () => {
       const title = query(el, 'preset-title') as HTMLLabelElement;
 
       expect(title.tagName).toBe('LABEL');
+      expect(title.textContent?.trim()).toBe('CTS Core');
       expect(title.htmlFor).toBe(checkboxInput(el)!.id);
       title.click();
       fixture.detectChanges();
@@ -428,11 +569,41 @@ describe('PresetRowComponent', () => {
       expect(runs).toEqual([]);
     });
 
+    it('renders the title and row signals without version, type or override noise next to the checkbox', () => {
+      const el = renderWithSelection(
+        {showCheckbox: true, selected: true},
+        makePreset({
+          presetVersion: 7,
+          overridden: true,
+          singleDut: true,
+          testBuild: 'REQUIRED',
+        })
+      );
+      const title = query(el, 'preset-title');
+
+      expect(title?.tagName).toBe('LABEL');
+      expect(title?.textContent?.trim()).toBe('CTS Core');
+      expect(el.querySelectorAll('[data-testid="preset-title"]').length).toBe(
+        1
+      );
+      expect(el.querySelector('.preset-desc')?.textContent?.trim()).toBe(
+        'Runs core CTS suite'
+      );
+      expect(chipTexts(el)).toEqual(['1 DUT', 'Test build required']);
+      expect(el.textContent).not.toContain('v7');
+      expect(el.textContent).not.toMatch(/\bv\d/);
+      expect(el.textContent).not.toContain('Suite');
+      expect(el.textContent).not.toContain('Overridden');
+      expect(el.textContent).not.toContain('Unsupported');
+      expect(el.textContent).not.toMatch(/unlock/i);
+    });
+
     it('renders the title as a span without a checkbox label when none is shown', () => {
       const el = renderWithSelection({});
       const title = query(el, 'preset-title');
 
       expect(title?.tagName).toBe('SPAN');
+      expect(title?.textContent?.trim()).toBe('CTS Core');
       expect(title?.hasAttribute('for')).toBeFalse();
     });
 

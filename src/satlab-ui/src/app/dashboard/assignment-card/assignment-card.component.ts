@@ -3,11 +3,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  ElementRef,
   EventEmitter,
   Input,
   input,
   Output,
   signal,
+  ViewChild,
 } from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatCardModule} from '@angular/material/card';
@@ -35,12 +37,6 @@ interface IDeselection {
   readonly presetIds: ReadonlySet<string>;
 }
 
-const STATE_LABELS: ReadonlyMap<string, string> = new Map([
-  ['ACTIVE', 'Active'],
-  ['COMPLETED', 'Completed'],
-  ['UPCOMING', 'Upcoming'],
-]);
-
 const NO_DESELECTION: IDeselection = {assignmentId: '', presetIds: new Set()};
 
 @Component({
@@ -65,6 +61,12 @@ export class AssignmentCardComponent {
   });
   @Input() readyDutCount: number | null = null;
   @Input() totalDutCount: number | null = null;
+  /** Shows "Cycle N": on completed cards and to tell duplicate cards apart. */
+  @Input() showCycle = false;
+  /** Level of the card title; 3 when the card sits under a section heading. */
+  @Input() headingLevel: 2 | 3 = 2;
+
+  @ViewChild('titleEl') private titleEl?: ElementRef<HTMLElement>;
 
   @Output() readonly runPreset = new EventEmitter<{
     assignment: IAssignmentView;
@@ -136,23 +138,26 @@ export class AssignmentCardComponent {
     return this.assignmentInput();
   }
 
-  get deviceLabel(): string {
-    return formatDeviceKey(this.assignment.board, this.assignment.model);
+  /** Moves focus to the card title without scrolling the page. */
+  focusTitle(): void {
+    this.titleEl?.nativeElement.focus({preventScroll: true});
   }
 
-  get stateLabel(): string {
-    return (
-      STATE_LABELS.get(this.assignment.state) ??
-      (this.assignment.state || 'Unknown')
-    );
+  get deviceLabel(): string {
+    return formatDeviceKey(this.assignment.board, this.assignment.model);
   }
 
   get isCompleted(): boolean {
     return this.assignment.state === 'COMPLETED';
   }
 
-  get isUpcoming(): boolean {
-    return this.assignment.state === 'UPCOMING';
+  /** Active cards need no badge; completed and unknown states get one. */
+  get showStateBadge(): boolean {
+    return this.assignment.state !== 'ACTIVE';
+  }
+
+  get stateLabel(): string {
+    return this.isCompleted ? 'Completed' : this.assignment.state || 'Unknown';
   }
 
   get hasDutReadiness(): boolean {
@@ -169,17 +174,10 @@ export class AssignmentCardComponent {
     return `${ready}/${total} ${total === 1 ? 'DUT' : 'DUTs'} ready`;
   }
 
-  get osBuildLabel(): string {
-    if (this.assignment.osBuild) {
-      return this.assignment.osBuild;
-    }
-    return this.isUpcoming ? 'TBD' : 'Entered at launch';
-  }
-
   /** Supporting text for the "Run individually" group subheader. */
   get individualGroupHint(): string {
     return this.nonBulkPresets().every(preset => !preset.launchable)
-      ? 'Update Satlab to run'
+      ? "Can't be launched from this dashboard"
       : 'Each needs its own DUT or test build';
   }
 
@@ -190,7 +188,7 @@ export class AssignmentCardComponent {
   get runAllButtonLabel(): string {
     const selected = this.selectedCount();
     if (this.isCompleted) {
-      return selected > 0 ? `Run ${selected} supplemental` : 'Run supplemental';
+      return selected > 0 ? `Run ${selected} extra` : 'Run extra';
     }
     if (selected === 0) {
       return 'Run presets';
@@ -198,28 +196,11 @@ export class AssignmentCardComponent {
     return `Run ${selected} ${selected === 1 ? 'preset' : 'presets'}`;
   }
 
-  get runAllTooltip(): string {
-    const selected = this.selectedCount();
-    if (selected === 0) {
-      return 'Select at least 1 preset to run';
-    }
-    const word = selected === 1 ? 'preset' : 'presets';
+  /** Why the bulk action is disabled; the enabled action needs no tooltip. */
+  get runAllDisabledReason(): string {
     return this.isCompleted
-      ? `Launch ${selected} supplemental ${word} on a shared pool and OS build.`
-      : `Launch ${selected} ${word} on a shared pool and OS build.`;
-  }
-
-  get stateBadgeClass(): string {
-    switch (this.assignment.state) {
-      case 'ACTIVE':
-        return 'state-active';
-      case 'COMPLETED':
-        return 'state-completed';
-      case 'UPCOMING':
-        return 'state-upcoming';
-      default:
-        return 'state-unknown';
-    }
+      ? 'Select at least 1 preset for an extra run'
+      : 'Select at least 1 preset to run';
   }
 
   trackPreset(_index: number, preset: IPresetView): string {
