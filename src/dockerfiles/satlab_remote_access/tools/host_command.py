@@ -2,14 +2,34 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-import docker
+import json
 import logging
 import os
+import subprocess
 import sys
 
 from moblab_common import host_connector
 
+DOCKER_BIN = "/usr/local/bin/docker"
 DOCKER_REGISTRY = "gcr.io/chromeos-partner-moblab/"
+
+
+def _run_docker(args, timeout, check=True):
+    """Run the docker CLI with captured output so stderr cannot pollute stdout."""
+    return subprocess.run(
+        [DOCKER_BIN, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        check=check,
+    )
+
+
+def _is_not_found(stderr):
+    """Return True if docker stderr indicates a missing container/object."""
+    lower = (stderr or "").lower()
+    return "no such container" in lower or "no such object" in lower
 
 def reboot():
     """Reboot the docker host box."""
@@ -69,9 +89,42 @@ def is_update_available():
     except host_connector.HostServicesException:
         logging.exception("Get system update status call failed.")
 
-    client = docker.from_env(timeout=300)
-    for container in client.containers.list():
-        if len(container.image.tags) == 0:
+    ps_result = _run_docker(["ps", "-q", "--no-trunc"], timeout=300)
+    container_ids = [
+        line.strip()
+        for line in ps_result.stdout.splitlines()
+        if line.strip()
+    ]
+    if not container_ids:
+        print("false")
+        return
+
+    inspect_result = _run_docker(
+        ["container", "inspect", "--format", "{{.Image}}", *container_ids],
+        timeout=300,
+    )
+    image_ids = list(
+        dict.fromkeys(
+            line.strip()
+            for line in inspect_result.stdout.splitlines()
+            if line.strip()
+        )
+    )
+    if not image_ids:
+        print("false")
+        return
+
+    image_result = _run_docker(
+        ["image", "inspect", "--format", "{{json .RepoTags}}", *image_ids],
+        timeout=300,
+    )
+    for line in image_result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        repo_tags = json.loads(line) or []
+        tags = [tag for tag in repo_tags if tag != "<none>:<none>"]
+        if not tags:
             print("true")
             return
     print("false")
@@ -83,35 +136,65 @@ def update_satlab():
 
     Returns: String result message.
     """
-    client = docker.from_env(timeout=600)
-
-    try:
-        container = client.containers.get("update")
-        if container.status != "running":
-            container.remove(force=True)
+    inspect = _run_docker(
+        ["container", "inspect", "--format", "{{.State.Status}}", "update"],
+        timeout=600,
+        check=False,
+    )
+    if inspect.returncode == 0:
+        if inspect.stdout.strip() != "running":
+            _run_docker(["container", "rm", "-f", "update"], timeout=600)
         else:
             print("Already updating please wait.")
             return
-    except docker.errors.NotFound:
-        pass
+    elif not _is_not_found(inspect.stderr):
+        inspect.check_returncode()
 
     label = os.environ.get("WATCHTOWER_TAG", "release")
-    container = client.containers.run(
-        DOCKER_REGISTRY + "watchtower:%s" % label,
-        volumes=["/var/run/docker.sock:/var/run/docker.sock"],
-        name="update",
-        detach=True,
-        remove=True,
-        command="--run-once --include-restarting --include-stopped --revive-stopped -d",
+    run_result = _run_docker(
+        [
+            "run",
+            "--detach",
+            "--rm",
+            "--name",
+            "update",
+            "--volume",
+            "/var/run/docker.sock:/var/run/docker.sock",
+            DOCKER_REGISTRY + "watchtower:%s" % label,
+            "--run-once",
+            "--include-restarting",
+            "--include-stopped",
+            "--revive-stopped",
+            "-d",
+        ],
+        timeout=600,
     )
+    container_id = run_result.stdout.strip() or "update"
 
     try:
-        container.wait(timeout=60)
-    except requests.exceptions.ReadTimeout:
-        logging.exception("Watchtower update raised an exception.")
-        container.stop()
+        wait_result = _run_docker(
+            ["container", "wait", container_id],
+            timeout=60,
+            check=False,
+        )
+        if wait_result.returncode != 0 and not _is_not_found(
+            wait_result.stderr
+        ):
+            wait_result.check_returncode()
+    except subprocess.TimeoutExpired:
+        logging.error("Watchtower update timed out; stopping container.")
+        _run_docker(
+            ["container", "stop", container_id],
+            timeout=600,
+            check=False,
+        )
+        raise
     finally:
-        container.remove()
+        _run_docker(
+            ["container", "rm", "-f", container_id],
+            timeout=600,
+            check=False,
+        )
     print("Update finished.")
     return
 
