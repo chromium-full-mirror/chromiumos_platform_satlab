@@ -3,7 +3,7 @@
     <button
       mat-raised-button
       color="primary"
-      [disabled]="loading"
+      [disabled]="loading || !isEnrollable()"
       (click)="onOpenEnrollmentWizard()"
     >
       DUT Enrollment Wizard
@@ -21,7 +21,7 @@
 
     <button
       mat-raised-button
-      [disabled]="!isDUTSelected || loading"
+      [disabled]="loading || !isUnenrollable()"
       (click)="onUnEnrollClicked()"
     >
       Unenroll Selected
@@ -43,7 +43,11 @@
       Provision DUTs
     </button>
 
-    <div class="relative w-48">
+    <div
+      class="relative w-48"
+      appClickDetector
+      (outside)="onCloseOSRestrictionDropdown()"
+    >
       <button
         class="w-full"
         mat-raised-button
@@ -59,8 +63,8 @@
       </button>
 
       <div
-        class="absolute top-12 right-0 h-0 flex flex-col gap-y-3 text-left rounded shadow z-10 w-full bg-white overflow-hidden"
-        [class.h-fit]="restrictionDropdown()"
+        *ngIf="isRestrictionDropdownOpen()"
+        class="absolute top-12 right-0 h-fit flex flex-col gap-y-3 text-left rounded shadow z-10 w-full bg-white overflow-hidden"
       >
         <a
           class="cursor-pointer px-4 pt-4 whitespace-nowrap"

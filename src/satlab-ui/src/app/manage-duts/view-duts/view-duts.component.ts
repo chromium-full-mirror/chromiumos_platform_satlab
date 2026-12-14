@@ -100,7 +100,10 @@ export class ViewDutsComponent implements OnChanges, OnInit {
       if (this.selection && this.selection.selected.length > 0) {
         const s = find(this.selection, this.duts);
         this.selection.clear();
-        s.forEach(e => this.#toggleDUT(e));
+        if (s.length > 0) {
+          this.selection.select(...s);
+        }
+        this.__selectionChanged();
       }
     }
   }
@@ -401,7 +404,7 @@ export class ViewDutsComponent implements OnChanges, OnInit {
         dut.hasPermission = false;
         if (this.checkSelectionContains(dut)) {
           this.selection.deselect(dut);
-          this.__emitSelectionChanged();
+          this.__selectionChanged();
         }
       }
       return;
@@ -438,7 +441,7 @@ export class ViewDutsComponent implements OnChanges, OnInit {
           if (!hasPerm) {
             this.selection.deselect(dut);
           }
-          this.__emitSelectionChanged();
+          this.__selectionChanged();
         }
       }
     } catch (err) {

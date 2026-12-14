@@ -33,7 +33,18 @@ import {catchError, concatAll, finalize, from, of, tap} from 'rxjs';
 })
 export class EnrollmentComponent {
   @Input() DUTs: IDut[] = [];
-  @Input() loading = false;
+  #loading = signal(false);
+
+  @Input()
+  get loading(): boolean {
+    return this.#loading();
+  }
+  set loading(value: boolean) {
+    this.#loading.set(value);
+    if (value) {
+      this.restrictionDropdown.set(false);
+    }
+  }
   @Input() hostnamePrefix = '';
   @Input() autoRefreshFlag = false;
   @Input() chromestopFeaturesEnabled = false;
@@ -42,13 +53,26 @@ export class EnrollmentComponent {
   @Output() autoRefresh = new EventEmitter<boolean>();
 
   protected selectedDUTs = signal<IDut[]>([]);
-  protected isDUTSelected = false;
+  protected get isDUTSelected(): boolean {
+    return this.selectedDUTs().length > 0;
+  }
   protected pool = new FormControl('', [
     Validators.pattern('[a-zA-Z0-9]+[a-zA-Z0-9-]*?'),
     Validators.maxLength(20),
   ]);
 
   protected restrictionDropdown = signal(false);
+  protected isEnrollable = computed(() => !this.selectedDUTs().some(enrolled));
+  protected isUnenrollable = computed(() => {
+    const duts = this.selectedDUTs();
+    return duts.length > 0 && duts.every(enrolled);
+  });
+  protected isRestrictionDropdownOpen = computed(
+    () =>
+      this.restrictionDropdown() &&
+      !this.#loading() &&
+      this.selectedDUTs().length > 0
+  );
   protected isProvisionable = computed(() => {
     const duts = this.selectedDUTs();
     return (
@@ -73,7 +97,9 @@ export class EnrollmentComponent {
    */
   protected onDUTsSelectionChanged(d: IDut[]) {
     this.selectedDUTs.set(d);
-    this.isDUTSelected = d.length > 0;
+    if (d.length === 0) {
+      this.restrictionDropdown.set(false);
+    }
   }
 
   /**
@@ -81,6 +107,9 @@ export class EnrollmentComponent {
    * @protected
    */
   protected onOpenEnrollmentWizard() {
+    if (!this.isEnrollable()) {
+      return;
+    }
     const selectedUnenrolled = this.selectedDUTs().filter(
       d => d.hostname === ''
     );
@@ -128,8 +157,11 @@ export class EnrollmentComponent {
    * @protected
    */
   protected onUnEnrollClicked() {
+    if (!this.isUnenrollable()) {
+      return;
+    }
     const d = toIterator(this.selectedDUTs())
-      .filter(e => e.hostname !== '')
+      .filter(enrolled)
       .map(e => e.hostname)
       .collect();
 
@@ -388,10 +420,19 @@ export class EnrollmentComponent {
   }
 
   protected onSetOSRestrictionClicked() {
+    if (this.loading || !this.isDUTSelected) {
+      this.restrictionDropdown.set(false);
+      return;
+    }
     this.restrictionDropdown.set(!this.restrictionDropdown());
   }
 
+  protected onCloseOSRestrictionDropdown() {
+    this.restrictionDropdown.set(false);
+  }
+
   protected onUpdateOSRestrictionClicked(value: OSRestriction) {
+    this.restrictionDropdown.set(false);
     const obs = toIterator(this.selectedDUTs())
       .filter(enrolled)
       .map(e => e.hostname)
@@ -422,7 +463,6 @@ export class EnrollmentComponent {
       .pipe(
         startWithTap(() => {
           this.loading = true;
-          this.restrictionDropdown.set(false);
         }),
         concatAll(),
         finalize(() => (this.loading = false))
