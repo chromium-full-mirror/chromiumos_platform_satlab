@@ -70,7 +70,7 @@ RUN pip3 install --upgrade pip && pip3 install --no-cache-dir -r requirements.tx
 
 WORKDIR /install
 COPY --from=common /install/* .
-RUN pip3 install *.whl \
+RUN pip3 install --no-deps --no-index *.whl \
   && rm -rf /install
 
 WORKDIR /
