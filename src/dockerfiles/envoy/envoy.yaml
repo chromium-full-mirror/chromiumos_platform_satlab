@@ -18,6 +18,39 @@ static_resources:
         port_value: 6001
     filter_chains:
     - filters:
+      # Restrict L4 connections to Envoy (:6001) so other default_satlab
+      # containers (e.g. drone/CFT test containers, ate-tradefed, servod)
+      # cannot bypass satlab_rpcserver's peer ACL by proxying through Envoy.
+      - name: envoy.filters.network.rbac
+        typed_config:
+          "@type": type.googleapis.com/envoy.config.filter.network.rbac.v2.RBAC
+          stat_prefix: ingress_rbac.
+          rules:
+            action: ALLOW
+            policies:
+              allowed_clients:
+                permissions:
+                - any: true
+                principals:
+                - direct_remote_ip:
+                    address_prefix: "127.0.0.1"
+                    prefix_len: 32
+                # listener_0 binds IPv4-only (0.0.0.0:6001); keep ::1/128 for
+                # parity, and do not switch to "::" with ipv4_compat without
+                # also adding "::ffff:" mapped CIDRs for Envoy v1.15.2.
+                - direct_remote_ip:
+                    address_prefix: "::1"
+                    prefix_len: 128
+                # Host gateway (127.0.0.1:80 via docker-proxy / host loopback;
+                # relies on SATLAB-INPUT/DOCKER-USER blocking container traffic
+                # to host :80 so containers cannot hairpin via 192.168.100.1).
+                - direct_remote_ip:
+                    address_prefix: "192.168.100.1"
+                    prefix_len: 32
+                # satlab_remote_access (SSH port-forwarding -L ...:envoy-proxy:6001)
+                - direct_remote_ip:
+                    address_prefix: "192.168.100.50"
+                    prefix_len: 32
       - name: envoy.filters.network.http_connection_manager
         typed_config:
           "@type": type.googleapis.com/envoy.config.filter.network.http_connection_manager.v2.HttpConnectionManager
@@ -35,8 +68,8 @@ static_resources:
             name: local_route
             virtual_hosts:
             - name: backend
-              # Restrict Host/:authority to local and internal Satlab addresses
-              # to mitigate DNS rebinding attacks (e.g. over SSH port forwards).
+              # Restrict Host/:authority to local addresses to mitigate DNS
+              # rebinding attacks (e.g. over SSH port forwards).
               domains:
               - "localhost"
               - "localhost:*"
@@ -44,8 +77,6 @@ static_resources:
               - "127.0.0.1:*"
               - "[::1]"
               - "[::1]:*"
-              - "192.168.231.1"
-              - "192.168.231.1:*"
               - "envoy-proxy"
               - "envoy-proxy:*"
               response_headers_to_add:
@@ -82,6 +113,21 @@ static_resources:
                   headers:
                   - name: "sec-fetch-site"
                     exact_match: "same-site"
+                direct_response:
+                  status: 403
+              # Defense-in-depth for plain HTTP and older browsers where
+              # Sec-Fetch-Site is omitted: reject any request carrying a
+              # non-local Origin header (including "null").
+              - match:
+                  prefix: "/rpc/"
+                  headers:
+                  - name: "origin"
+                    present_match: true
+                  - name: "origin"
+                    safe_regex_match:
+                      google_re2: {}
+                      regex: "^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]|envoy-proxy)(:[0-9]+)?$"
+                    invert_match: true
                 direct_response:
                   status: 403
               - match:
