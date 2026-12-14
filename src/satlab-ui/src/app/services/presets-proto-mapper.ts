@@ -73,6 +73,7 @@ export function toPresetView(proto: PresetView): IPresetView {
     osTarget: proto.getOsTarget(),
     testBranch: proto.getTestBranch(),
     testTarget: proto.getTestTarget(),
+    firmwareVersion: proto.getFirmwareVersion(),
   };
 }
 

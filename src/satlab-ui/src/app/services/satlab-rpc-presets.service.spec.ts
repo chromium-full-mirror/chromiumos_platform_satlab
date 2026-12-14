@@ -153,7 +153,8 @@ describe('SatlabRpcService presets RPCs', () => {
                   .setRequiresOsBuild(true)
                   .setOsTarget('brya-trunk_staging-userdebug')
                   .setTestBranch('git_main-xts')
-                  .setTestTarget('test_suites_x86_64'),
+                  .setTestTarget('test_suites_x86_64')
+                  .setFirmwareVersion('15217.400.0'),
               ]),
           ])
       );
@@ -174,6 +175,7 @@ describe('SatlabRpcService presets RPCs', () => {
           osTarget: 'brya-trunk_staging-userdebug',
           testBranch: 'git_main-xts',
           testTarget: 'test_suites_x86_64',
+          firmwareVersion: '15217.400.0',
         })
       );
     });
@@ -221,6 +223,7 @@ describe('SatlabRpcService presets RPCs', () => {
       expect(req.getTestBuild()).toBe('');
       expect(req.getPool()).toBe('');
       expect(req.getConfirmSupplemental()).toBeFalse();
+      expect(req.getFirmwareVersion()).toBe('');
     });
 
     it('sets every provided field', async () => {
@@ -232,6 +235,7 @@ describe('SatlabRpcService presets RPCs', () => {
         testBuild: 'R120-1234.0.0',
         pool: 'partner-pool',
         confirmSupplemental: true,
+        firmwareVersion: '15217.500.0',
       });
 
       const req = lastRequest();
@@ -242,6 +246,7 @@ describe('SatlabRpcService presets RPCs', () => {
       expect(req.getTestBuild()).toBe('R120-1234.0.0');
       expect(req.getPool()).toBe('partner-pool');
       expect(req.getConfirmSupplemental()).toBeTrue();
+      expect(req.getFirmwareVersion()).toBe('15217.500.0');
     });
 
     it('maps undefined dutHostname to an empty string', async () => {

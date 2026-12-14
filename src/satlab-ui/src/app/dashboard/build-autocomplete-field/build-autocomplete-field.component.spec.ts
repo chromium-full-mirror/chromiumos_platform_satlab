@@ -42,6 +42,7 @@ function makePreset(overrides: Partial<IPresetView> = {}): IPresetView {
     osTarget: 'brya-trunk_staging-userdebug',
     testBranch: '',
     testTarget: '',
+    firmwareVersion: '',
     ...overrides,
   };
 }

@@ -45,6 +45,8 @@ export interface IPresetView {
   readonly testBranch: string;
   /** satlab_run flags["test-target"]; empty when unset or not satlab_run. */
   readonly testTarget: string;
+  /** Bare LabQual firmware version from the checklist; empty when unset or not LabQual. */
+  readonly firmwareVersion: string;
 }
 
 export interface IAssignmentView {
@@ -72,6 +74,8 @@ export interface ILaunchPresetParams {
   readonly testBuild?: string;
   readonly pool?: string;
   readonly confirmSupplemental?: boolean;
+  /** Optional bare LabQual firmware version override (e.g. "15217.500.0"). */
+  readonly firmwareVersion?: string;
 }
 
 export type DutLaunchState = 'pending' | 'launching' | 'launched' | 'failed';
@@ -109,6 +113,13 @@ export interface ILaunchAssignmentPresetsResult {
   readonly errors: readonly string[];
   readonly skippedPresetIds: readonly string[];
 }
+
+/**
+ * Matches a bare LabQual firmware version without the `Google_<Board>.` prefix
+ * (e.g. `15217.500.0`), bounding each segment to 1-10 digits (<= 32 chars).
+ * Mirrors Go `ValidateBareFirmwareVersion`.
+ */
+export const BARE_FIRMWARE_VERSION_RE = /^\d{1,10}\.\d{1,10}\.\d{1,10}$/;
 
 /**
  * Returns the canonical trimmed HTTPS URL if `rawUrl` is a syntactically valid

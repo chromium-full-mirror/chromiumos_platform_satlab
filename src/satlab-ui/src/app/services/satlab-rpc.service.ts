@@ -1475,7 +1475,8 @@ export class SatlabRpcService {
       .setDutHostname(params.dutHostname ?? '')
       .setTestBuild(params.testBuild ?? '')
       .setPool(params.pool ?? '')
-      .setConfirmSupplemental(Boolean(params.confirmSupplemental));
+      .setConfirmSupplemental(Boolean(params.confirmSupplemental))
+      .setFirmwareVersion(params.firmwareVersion ?? '');
     const resp = await this.client.launchPreset(
       req,
       deadlineMetadata(LAUNCH_PRESET_RPC_TIMEOUT_MS)

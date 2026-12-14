@@ -64,7 +64,8 @@ describe('presets-proto-mapper', () => {
       .setCustomizable(true)
       .setOsTarget('brya-trunk_staging-userdebug')
       .setTestBranch('git_main-cts')
-      .setTestTarget('test_suites_x86_64');
+      .setTestTarget('test_suites_x86_64')
+      .setFirmwareVersion('15217.400.0');
 
     const assignmentProto = new AssignmentView()
       .setAssignmentId('a-123')
@@ -103,6 +104,7 @@ describe('presets-proto-mapper', () => {
       osTarget: 'brya-trunk_staging-userdebug',
       testBranch: 'git_main-cts',
       testTarget: 'test_suites_x86_64',
+      firmwareVersion: '15217.400.0',
     });
   });
 
@@ -203,6 +205,7 @@ describe('presets-proto-mapper', () => {
       osTarget: '',
       testBranch: '',
       testTarget: '',
+      firmwareVersion: '',
     });
   });
 

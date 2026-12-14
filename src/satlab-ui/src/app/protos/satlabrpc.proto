@@ -135,7 +135,8 @@ service SatlabRpcService {
   // - INVALID_ARGUMENT: nil request or invalid request parameter (missing,
   //   unexpected, or malformed dut_hostname, missing or invalid pool, missing
   //   or invalid os_build (an Android build ID), missing, unexpected or invalid
-  //   test_build, unknown DUT, DUT device mismatch, or invalid run flags).
+  //   test_build, unexpected or invalid firmware_version, unknown DUT, DUT
+  //   device mismatch, or invalid run flags).
   // - NOT_FOUND: assignment_id or preset_id not found.
   // - FAILED_PRECONDITION: preset not launchable, violates flag policy, the
   //   presets engine or a host service the preset needs is not available on
@@ -2042,7 +2043,7 @@ message AssignmentView {
 }
 
 // Host view of one AssignedPreset, derived from public MoblabAPI fields only.
-// NEXT_TAG = 16
+// NEXT_TAG = 17
 message PresetView {
   // NEXT_TAG = 6
   enum Tab {
@@ -2095,9 +2096,13 @@ message PresetView {
   string test_branch = 14;
   // satlab_run flags["test-target"]; empty when unset or not satlab_run.
   string test_target = 15;
+  // Bare LabQual firmware version from the checklist (e.g. "12345.67.0",
+  // without the "Google_<Board>." prefix); empty when unset (uses Satlab
+  // stable firmware) or for non-LabQual presets.
+  string firmware_version = 16;
 }
 
-// NEXT_TAG = 8
+// NEXT_TAG = 9
 message LaunchPresetRequest {
   string assignment_id = 1;
   string preset_id = 2;
@@ -2115,6 +2120,11 @@ message LaunchPresetRequest {
   string pool = 6;
   // Must be true to launch against a COMPLETED assignment (supplemental run).
   bool confirm_supplemental = 7;
+  // Optional bare LabQual firmware version override (e.g. "12345.67.0",
+  // without the "Google_<Board>." prefix); empty uses the checklist's
+  // firmware_version (or Satlab stable firmware if unset). Rejected for
+  // non-LabQual presets.
+  string firmware_version = 8;
 }
 
 // NEXT_TAG = 4

@@ -28,6 +28,7 @@ function makePreset(overrides: Partial<IPresetView> = {}): IPresetView {
     osTarget: '',
     testBranch: '',
     testTarget: '',
+    firmwareVersion: '',
     ...overrides,
   };
 }
