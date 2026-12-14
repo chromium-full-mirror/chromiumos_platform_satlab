@@ -522,6 +522,30 @@ describe('dialog-helpers', () => {
         pool: 'pool-a',
         confirmSupplemental: true,
       });
+
+      const withFirmware = buildPresetLaunchParams({
+        assignment: {assignmentId: 'a-1'} as IAssignmentView,
+        preset: {presetId: 'p-1'} as IPresetView,
+        dutHostname: 'dut-1',
+        osBuild: '',
+        testBuild: '',
+        pool: '',
+        confirmSupplemental: false,
+        firmwareVersion: ' 15217.500.0 ',
+      });
+      expect(withFirmware.firmwareVersion).toBe('15217.500.0');
+
+      const withBlankFirmware = buildPresetLaunchParams({
+        assignment: {assignmentId: 'a-1'} as IAssignmentView,
+        preset: {presetId: 'p-1'} as IPresetView,
+        dutHostname: 'dut-1',
+        osBuild: '',
+        testBuild: '',
+        pool: '',
+        confirmSupplemental: false,
+        firmwareVersion: '   ',
+      });
+      expect(withBlankFirmware.firmwareVersion).toBeUndefined();
     });
   });
 });

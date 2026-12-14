@@ -39,6 +39,8 @@ import {resolvePresetBuildTargets} from '../build-autocomplete-field/build-autoc
 import {BuildLinkChipComponent} from '../build-link-chip/build-link-chip.component';
 import * as dialogHelpers from '../dialog-helpers';
 import {ILaunchPresetDialogData} from '../dialog-helpers';
+import {FirmwareAutocompleteFieldComponent} from '../firmware-autocomplete-field/firmware-autocomplete-field.component';
+import {createFirmwareOverrideState} from '../firmware-autocomplete-field/firmware-override-state';
 import {TechnicalDetailsComponent} from '../technical-details/technical-details.component';
 import {buildPresetLaunchDetails} from '../technical-details/technical-details-helpers';
 import {LabqualDutResultsComponent} from './labqual-dut-results.component';
@@ -53,6 +55,7 @@ export {ILaunchPresetDialogData};
     BuildAutocompleteFieldComponent,
     BuildLinkChipComponent,
     CommonModule,
+    FirmwareAutocompleteFieldComponent,
     FormsModule,
     LabqualDutResultsComponent,
     MatButtonModule,
@@ -74,6 +77,8 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   @ViewChild('dialogHeading') private dialogTitleEl?: ElementRef<HTMLElement>;
   @ViewChild('osBuildField')
   private osBuildField?: BuildAutocompleteFieldComponent;
+  @ViewChild('firmwareField')
+  private firmwareField?: FirmwareAutocompleteFieldComponent;
   @ViewChild(LabqualDutResultsComponent)
   private dutResultsComp?: LabqualDutResultsComponent;
 
@@ -125,6 +130,9 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   protected readonly labqualRows = signal<readonly IDutLaunchProgress[]>([]);
 
   protected readonly isLabqual = this.preset.tab === 'LABQUAL';
+  protected readonly firmware = createFirmwareOverrideState(
+    this.isLabqual ? this.preset.firmwareVersion : ''
+  );
   protected readonly isSingleDut = !this.isLabqual && this.preset.singleDut;
   protected readonly needsPool = !this.isLabqual;
   protected readonly showOsBuildInput =
@@ -169,6 +177,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
       result: this.result(),
       labqualRows: this.labqualRows(),
       errorDetail: this.errorDetail(),
+      firmwareOverride: this.firmware.effectiveOverride(),
     })
   );
   protected readonly showResults = computed(
@@ -182,13 +191,15 @@ export class LaunchPresetDialogComponent implements OnDestroy {
       !this.isSubmitting() &&
       labqualHelpers.hasPendingLabqualRow(this.labqualRows())
   );
-  protected readonly retryDisabled = computed(() =>
-    labqualHelpers.isLabqualRetryDisabled(
-      this.isSubmitting(),
-      this.labqualRows(),
-      this.requiresSupplementalConfirm(),
-      this.confirmSupplemental()
-    )
+  protected readonly retryDisabled = computed(
+    () =>
+      Boolean(this.firmware.error()) ||
+      labqualHelpers.isLabqualRetryDisabled(
+        this.isSubmitting(),
+        this.labqualRows(),
+        this.requiresSupplementalConfirm(),
+        this.confirmSupplemental()
+      )
   );
   protected readonly dialogTitle = computed(() =>
     labqualHelpers.computeLaunchDialogTitle(
@@ -213,7 +224,8 @@ export class LaunchPresetDialogComponent implements OnDestroy {
       (!this.isSingleDut || Boolean(this.selectedDut().trim())) &&
       (!this.needsPool || Boolean(this.selectedPool().trim())) &&
       (!this.osBuildRequired || Boolean(this.osBuild().trim())) &&
-      (!this.testBuildRequired || Boolean(this.testBuild().trim()))
+      (!this.testBuildRequired || Boolean(this.testBuild().trim())) &&
+      !this.firmware.error()
     );
   });
 
@@ -227,6 +239,11 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   protected resetOsBuild(): void {
     this.osBuild.set((this.assignment.osBuild ?? '').trim());
     this.osBuildField?.focusInputQuietly();
+  }
+
+  protected resetFirmware(): void {
+    this.firmware.reset();
+    this.firmwareField?.focusInputQuietly();
   }
 
   protected onSingleDutChange(hostname: string): void {
@@ -389,6 +406,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
       pool: this.needsPool ? this.selectedPool() : '',
       confirmSupplemental:
         this.requiresSupplementalConfirm() && this.confirmSupplemental(),
+      firmwareVersion: this.firmware.effectiveOverride(),
     });
   }
 }

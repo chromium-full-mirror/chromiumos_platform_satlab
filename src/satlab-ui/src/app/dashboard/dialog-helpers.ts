@@ -142,7 +142,9 @@ export function buildPresetLaunchParams(opts: {
   testBuild: string;
   pool: string;
   confirmSupplemental: boolean;
+  firmwareVersion?: string;
 }): ILaunchPresetParams {
+  const firmwareVersion = (opts.firmwareVersion ?? '').trim();
   return {
     assignmentId: opts.assignment.assignmentId,
     presetId: opts.preset.presetId,
@@ -151,6 +153,7 @@ export function buildPresetLaunchParams(opts: {
     testBuild: opts.testBuild.trim(),
     pool: opts.pool.trim(),
     confirmSupplemental: opts.confirmSupplemental,
+    ...(firmwareVersion ? {firmwareVersion} : {}),
   };
 }
 

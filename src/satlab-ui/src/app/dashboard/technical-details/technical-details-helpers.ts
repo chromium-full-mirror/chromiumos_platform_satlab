@@ -7,6 +7,7 @@ import {
   IPresetView,
   PresetTab,
   toSafeHttpsUrl,
+  trimText,
 } from '../../models/presets';
 
 /** One label/value line of the collapsed Technical details section. */
@@ -38,14 +39,14 @@ export interface ITechnicalDetailsSource {
   /** True for Run All, which launches the presets concurrently. */
   readonly bulk?: boolean;
   readonly outcomes?: readonly ILaunchOutcome[];
+  /** Effective bare firmware override for a LabQual launch, if any. */
+  readonly firmwareOverride?: string;
 }
 
 /** Most presets Run All launches at the same time. */
 export const RUN_ALL_CONCURRENCY = 4;
 
 const SEPARATOR = ' \u00b7 ';
-const FIRMWARE_NOTE =
-  'Applied automatically from the checklist (Satlab stable firmware if unset)';
 const OVERRIDES_NOTE = 'Device-specific overrides applied';
 
 const TAB_LABELS: Readonly<Record<PresetTab, string>> = {
@@ -59,6 +60,21 @@ const TAB_LABELS: Readonly<Record<PresetTab, string>> = {
 
 export function formatPresetTabLabel(tab: PresetTab): string {
   return TAB_LABELS[tab] ?? TAB_LABELS.UNKNOWN;
+}
+
+/** Formats the LabQual Firmware row in Technical details. */
+export function formatFirmwareTechnicalDetail(
+  checklistFirmware: string | null | undefined,
+  overrideFirmware: string | null | undefined
+): string {
+  const checklist = trimText(checklistFirmware);
+  const override = trimText(overrideFirmware);
+  if (override && override !== checklist) {
+    return checklist
+      ? `${override} (overrides checklist firmware ${checklist})`
+      : `${override} (overrides Satlab stable firmware)`;
+  }
+  return checklist ? `${checklist} (from checklist)` : 'Satlab stable firmware';
 }
 
 function joinParts(parts: readonly string[]): string {
@@ -153,7 +169,7 @@ export function buildTechnicalDetailRows(
 ): ITechnicalDetailRow[] {
   const {assignment, presets} = source;
   const outcomes = source.outcomes ?? [];
-  const isLabqual = presets.some(preset => preset.tab === 'LABQUAL');
+  const labqualPreset = presets.find(preset => preset.tab === 'LABQUAL');
   const throttled =
     Boolean(source.bulk) && presets.length > RUN_ALL_CONCURRENCY;
   const rows: ITechnicalDetailRow[] = [
@@ -163,7 +179,15 @@ export function buildTechnicalDetailRows(
     {label: 'OS target', value: targetValue(presets, p => p.osTarget)},
     {label: 'Test target', value: targetValue(presets, p => p.testTarget)},
     {label: 'Test branch', value: targetValue(presets, p => p.testBranch)},
-    {label: 'Firmware', value: isLabqual ? FIRMWARE_NOTE : ''},
+    {
+      label: 'Firmware',
+      value: labqualPreset
+        ? formatFirmwareTechnicalDetail(
+            labqualPreset.firmwareVersion,
+            source.firmwareOverride
+          )
+        : '',
+    },
     {
       label: 'Concurrency',
       value: throttled ? `Up to ${RUN_ALL_CONCURRENCY} presets at a time` : '',
@@ -182,6 +206,8 @@ export interface IPresetLaunchState {
   readonly labqualRows: readonly IDutLaunchProgress[];
   /** Raw message of the error shown in the dialog's error box, if any. */
   readonly errorDetail: string;
+  /** Effective bare firmware override for a LabQual launch, if any. */
+  readonly firmwareOverride?: string;
 }
 
 /** Technical details of the launch dialog: one preset, one or many DUTs. */
@@ -193,6 +219,7 @@ export function buildPresetLaunchDetails(
   return buildTechnicalDetailRows({
     assignment,
     presets: [preset],
+    firmwareOverride: state.firmwareOverride,
     outcomes: [
       {
         command: state.result?.cliPreview,

@@ -285,6 +285,18 @@
         </div>
       </ng-template>
 
+      <app-firmware-autocomplete-field
+        #firmwareField
+        *ngIf="isLabqual"
+        [value]="firmware.value()"
+        (valueChange)="firmware.setValue($event)"
+        [checklistFirmware]="firmware.checklist"
+        [board]="assignment.board"
+        [model]="assignment.model"
+        (resetToChecklist)="resetFirmware()"
+        data-testid="firmware-field"
+      />
+
       <app-build-autocomplete-field
         *ngIf="showTestBuildInput"
         label="Test build"

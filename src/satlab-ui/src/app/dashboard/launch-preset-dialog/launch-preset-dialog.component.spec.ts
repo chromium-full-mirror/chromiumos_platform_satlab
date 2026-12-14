@@ -21,6 +21,7 @@ import {
   toFailedDutProgress,
 } from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
+import {PresetFirmwareSuggestionsService} from '../../services/preset-firmware-suggestions.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {SchedukeBuildLinkService} from '../../services/scheduke-build-link.service';
 import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
@@ -63,10 +64,7 @@ const LABQUAL_PRESET_ROW: [string, string] = [
   'Preset',
   'CTS Core \u00b7 v2 \u00b7 LabQual \u00b7 ID p-cts',
 ];
-const FIRMWARE_ROW: [string, string] = [
-  'Firmware',
-  'Applied automatically from the checklist (Satlab stable firmware if unset)',
-];
+const FIRMWARE_ROW: [string, string] = ['Firmware', 'Satlab stable firmware'];
 
 function makeDut(
   hostname: string,
@@ -184,6 +182,7 @@ interface IDialogInternals {
 describe('LaunchPresetDialogComponent', () => {
   let dashboardSpy: jasmine.SpyObj<PresetsDashboardService>;
   let suggestionsSpy: jasmine.SpyObj<PresetBuildSuggestionsService>;
+  let firmwareSuggestionsSpy: jasmine.SpyObj<PresetFirmwareSuggestionsService>;
   let clipboardSpy: jasmine.SpyObj<Clipboard>;
   let dialogRefStub: {disableClose: boolean; close: jasmine.Spy};
 
@@ -193,6 +192,9 @@ describe('LaunchPresetDialogComponent', () => {
       withDialogRef?: boolean;
       configureSuggestions?: (
         spy: jasmine.SpyObj<PresetBuildSuggestionsService>
+      ) => void;
+      configureFirmwareSuggestions?: (
+        spy: jasmine.SpyObj<PresetFirmwareSuggestionsService>
       ) => void;
     } = {}
   ): ComponentFixture<LaunchPresetDialogComponent> {
@@ -208,6 +210,14 @@ describe('LaunchPresetDialogComponent', () => {
     suggestionsSpy.listBranches.and.returnValue(of([]));
     suggestionsSpy.listBuilds.and.returnValue(of([]));
     options.configureSuggestions?.(suggestionsSpy);
+    firmwareSuggestionsSpy =
+      jasmine.createSpyObj<PresetFirmwareSuggestionsService>(
+        'PresetFirmwareSuggestionsService',
+        ['listFirmwareMilestones', 'listFirmwareVersions']
+      );
+    firmwareSuggestionsSpy.listFirmwareMilestones.and.returnValue(of([]));
+    firmwareSuggestionsSpy.listFirmwareVersions.and.returnValue(of([]));
+    options.configureFirmwareSuggestions?.(firmwareSuggestionsSpy);
     clipboardSpy = jasmine.createSpyObj<Clipboard>('Clipboard', ['copy']);
     dialogRefStub = {
       disableClose: false,
@@ -228,6 +238,10 @@ describe('LaunchPresetDialogComponent', () => {
         {provide: MAT_DIALOG_DATA, useValue: fullData},
         {provide: PresetsDashboardService, useValue: dashboardSpy},
         {provide: PresetBuildSuggestionsService, useValue: suggestionsSpy},
+        {
+          provide: PresetFirmwareSuggestionsService,
+          useValue: firmwareSuggestionsSpy,
+        },
         {
           provide: SchedukeBuildLinkService,
           useValue: createHermeticBuildLinkResolver(),
@@ -254,6 +268,9 @@ describe('LaunchPresetDialogComponent', () => {
       withDialogRef?: boolean;
       configureSuggestions?: (
         spy: jasmine.SpyObj<PresetBuildSuggestionsService>
+      ) => void;
+      configureFirmwareSuggestions?: (
+        spy: jasmine.SpyObj<PresetFirmwareSuggestionsService>
       ) => void;
     } = {}
   ): Promise<ComponentFixture<LaunchPresetDialogComponent>> {
@@ -2827,14 +2844,13 @@ describe('LaunchPresetDialogComponent', () => {
       expect(detailRows(fixture)).toEqual([CHECKLIST_ROW, PRESET_ROW]);
     });
 
-    it('shows firmware handling only as a Technical details row, and only for LabQual', async () => {
+    it('shows the Firmware field and Technical details row only for LabQual', async () => {
       const labqual = await createDialog({
         preset: labqualPreset,
         availableDuts: [makeDut('dut-1')],
       });
       expectDetailsCollapsedAndLast(labqual);
-      expect(text(labqual).toLowerCase()).not.toContain('firmware');
-      expect(text(labqual)).not.toContain('Firmware version');
+      expect(query(labqual, 'firmware-field')).not.toBeNull();
       // The subtitle names the checklist and device, never the preset type.
       expect(
         query(labqual, 'dialog-subtitle')
@@ -2850,6 +2866,7 @@ describe('LaunchPresetDialogComponent', () => {
 
       TestBed.resetTestingModule();
       const standard = await createDialog({availablePools: ['pool-a']});
+      expect(query(standard, 'firmware-field')).toBeNull();
       expect(detailRows(standard)).toEqual([CHECKLIST_ROW, PRESET_ROW]);
       expect(text(standard).toLowerCase()).not.toContain('firmware');
     });
@@ -3425,6 +3442,213 @@ describe('LaunchPresetDialogComponent', () => {
       fixture.detectChanges();
 
       expect(enterEvt.defaultPrevented).toBeTrue();
+      expect(dashboardSpy.launchPreset).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('LabQual firmware override wiring', () => {
+    it('renders the firmware field only for LabQual and skips firmware suggestions for standard presets', async () => {
+      const stdFixture = await createDialog({
+        preset: makePreset({tab: 'SUITE'}),
+        availablePools: ['pool-a'],
+      });
+      expect(query(stdFixture, 'firmware-field')).toBeNull();
+      expect(
+        firmwareSuggestionsSpy.listFirmwareMilestones
+      ).not.toHaveBeenCalled();
+
+      TestBed.resetTestingModule();
+      const lqFixture = await createDialog({
+        preset: makePreset({
+          tab: 'LABQUAL',
+          firmwareVersion: '15217.400.0',
+          requiresOsBuild: false,
+          testBuild: 'NONE',
+        }),
+        availableDuts: [makeDut('dut-1')],
+      });
+      expect(query(lqFixture, 'firmware-field')).not.toBeNull();
+      expect(query<HTMLInputElement>(lqFixture, 'firmware-input')?.value).toBe(
+        '15217.400.0'
+      );
+      expect(
+        firmwareSuggestionsSpy.listFirmwareMilestones
+      ).toHaveBeenCalledOnceWith('brya', 'vell');
+    });
+
+    it('omits firmwareVersion when untouched or cleared (D1/D3) and sends trimmed override when modified', async () => {
+      const fixture = await createDialog({
+        preset: makePreset({
+          tab: 'LABQUAL',
+          firmwareVersion: '15217.400.0',
+          requiresOsBuild: false,
+          testBuild: 'NONE',
+        }),
+        availableDuts: [makeDut('dut-1')],
+      });
+      dashboardSpy.launchPresetSequentially.and.returnValue(of([]));
+
+      // Untouched prefill -> firmwareVersion omitted.
+      submitBtn(fixture).click();
+      expect(dashboardSpy.launchPresetSequentially).toHaveBeenCalledWith(
+        jasmine.objectContaining({assignmentId: 'a-1', presetId: 'p-cts'}),
+        ['dut-1']
+      );
+      expect(
+        dashboardSpy.launchPresetSequentially.calls.mostRecent().args[0]
+          .firmwareVersion
+      ).toBeUndefined();
+
+      // Cleared to blank -> firmwareVersion omitted and Launch stays enabled.
+      typeInto(fixture, 'firmware-input', '');
+      expect(submitBtn(fixture).disabled).toBeFalse();
+      submitBtn(fixture).click();
+      expect(
+        dashboardSpy.launchPresetSequentially.calls.mostRecent().args[0]
+          .firmwareVersion
+      ).toBeUndefined();
+
+      // Valid override -> trimmed firmwareVersion sent and Technical details updated.
+      typeInto(fixture, 'firmware-input', ' 15217.500.0 ');
+      submitBtn(fixture).click();
+      expect(
+        dashboardSpy.launchPresetSequentially.calls.mostRecent().args[0]
+          .firmwareVersion
+      ).toBe('15217.500.0');
+      expect(detailRows(fixture)).toContain([
+        'Firmware',
+        '15217.500.0 (overrides checklist firmware 15217.400.0)',
+      ]);
+    });
+
+    it('disables Launch on invalid firmware, re-enables on Reset, and ignores suggestion RPC errors', async () => {
+      const fixture = await createDialog(
+        {
+          preset: makePreset({
+            tab: 'LABQUAL',
+            firmwareVersion: '15217.400.0',
+            requiresOsBuild: false,
+            testBuild: 'NONE',
+          }),
+          availableDuts: [makeDut('dut-1')],
+        },
+        {
+          configureFirmwareSuggestions: spy => {
+            spy.listFirmwareMilestones.and.returnValue(
+              throwError(() => new Error('creds missing'))
+            );
+          },
+        }
+      );
+
+      // Suggestion error never blocks Launch.
+      expect(submitBtn(fixture).disabled).toBeFalse();
+
+      // Invalid value disables Launch.
+      typeInto(fixture, 'firmware-input', 'Google_Brya.15217.500.0');
+      expect(submitBtn(fixture).disabled).toBeTrue();
+
+      // Reset restores checklist firmware, moves focus to input, and re-enables Launch.
+      query<HTMLButtonElement>(fixture, 'firmware-reset-btn')!.click();
+      fixture.detectChanges();
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(submitBtn(fixture).disabled).toBeFalse();
+      expect(query<HTMLInputElement>(fixture, 'firmware-input')?.value).toBe(
+        '15217.400.0'
+      );
+      expect(document.activeElement).toBe(query(fixture, 'firmware-input'));
+    });
+
+    it('reuses the firmware override across Launch remaining and Retry after the form unmounts', async () => {
+      const fixture = await createDialog({
+        preset: makePreset({
+          tab: 'LABQUAL',
+          firmwareVersion: '',
+          requiresOsBuild: false,
+          testBuild: 'NONE',
+        }),
+        availableDuts: [makeDut('dut-1'), makeDut('dut-2'), makeDut('dut-3')],
+      });
+      internals(fixture).selectedDuts.set(['dut-1', 'dut-2', 'dut-3']);
+      typeInto(fixture, 'firmware-input', '15217.555.0');
+
+      dashboardSpy.launchPresetSequentially.and.returnValue(
+        of([
+          {dutHostname: 'dut-1', state: 'launched', result: makeResult()},
+          {
+            dutHostname: 'dut-2',
+            state: 'failed',
+            error: EXTRA_RUN_NOTE,
+            supplementalRequired: true,
+          },
+          {dutHostname: 'dut-3', state: 'pending'},
+        ])
+      );
+      submitBtn(fixture).click();
+      fixture.detectChanges();
+
+      // Form is unmounted once results show.
+      expect(query(fixture, 'firmware-field')).toBeNull();
+
+      // Confirm supplemental and click Launch remaining -> keeps firmwareVersion.
+      tickSupplemental(fixture);
+      dashboardSpy.launchPresetSequentially.and.returnValue(
+        of([
+          {dutHostname: 'dut-2', state: 'failed', error: DUT_OPAQUE_ERROR},
+          {dutHostname: 'dut-3', state: 'launched', result: makeResult()},
+        ])
+      );
+      submitBtn(fixture).click();
+      fixture.detectChanges();
+      expect(
+        dashboardSpy.launchPresetSequentially.calls.mostRecent().args[0]
+          .firmwareVersion
+      ).toBe('15217.555.0');
+      expect(
+        dashboardSpy.launchPresetSequentially.calls.mostRecent().args[1]
+      ).toEqual(['dut-2', 'dut-3']);
+
+      // Retry failed dut-2 -> keeps firmwareVersion.
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      query<HTMLButtonElement>(fixture, 'labqual-retry-btn')!.click();
+      fixture.detectChanges();
+      expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          dutHostname: 'dut-2',
+          firmwareVersion: '15217.555.0',
+        })
+      );
+    });
+
+    it('blocks Retry when firmware state is invalid (defense in depth)', async () => {
+      const fixture = await createDialog({
+        preset: makePreset({
+          tab: 'LABQUAL',
+          firmwareVersion: '15217.400.0',
+          requiresOsBuild: false,
+          testBuild: 'NONE',
+        }),
+        availableDuts: [makeDut('dut-1')],
+      });
+      internals(fixture).selectedDuts.set(['dut-1']);
+      dashboardSpy.launchPresetSequentially.and.returnValue(
+        of([{dutHostname: 'dut-1', state: 'failed', error: DUT_OPAQUE_ERROR}])
+      );
+      submitBtn(fixture).click();
+      fixture.detectChanges();
+
+      const cmp = fixture.componentInstance as unknown as {
+        firmware: {setValue: (v: string) => void};
+        retryDisabled: () => boolean;
+        retryLabqualDut: (dut: string) => void;
+      };
+      expect(cmp.retryDisabled()).toBeFalse();
+      cmp.firmware.setValue('Google_Brya.15217.555.0');
+      fixture.detectChanges();
+      expect(cmp.retryDisabled()).toBeTrue();
+
+      cmp.retryLabqualDut('dut-1');
       expect(dashboardSpy.launchPreset).not.toHaveBeenCalled();
     });
   });

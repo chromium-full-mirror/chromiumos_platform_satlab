@@ -8,14 +8,14 @@ import {
   buildPresetLaunchDetails,
   buildRunAllDetails,
   buildTechnicalDetailRows,
+  formatFirmwareTechnicalDetail,
   formatPresetTabLabel,
   formatTechnicalDetailsText,
   ITechnicalDetailRow,
   RUN_ALL_CONCURRENCY,
 } from './technical-details-helpers';
 
-const FIRMWARE_NOTE =
-  'Applied automatically from the checklist (Satlab stable firmware if unset)';
+const STABLE_FIRMWARE = 'Satlab stable firmware';
 const RAW_ERROR =
   'rpc error: code = Internal desc = stage firmware: gs://bucket/fw.bin';
 const CHECKLIST =
@@ -103,6 +103,26 @@ describe('technical-details-helpers', () => {
     });
   });
 
+  describe('formatFirmwareTechnicalDetail', () => {
+    it('formats checklist, override, and stable states cleanly', () => {
+      expect(formatFirmwareTechnicalDetail('15217.400.0', '15217.500.0')).toBe(
+        '15217.500.0 (overrides checklist firmware 15217.400.0)'
+      );
+      expect(formatFirmwareTechnicalDetail('', '15217.500.0')).toBe(
+        '15217.500.0 (overrides Satlab stable firmware)'
+      );
+      expect(formatFirmwareTechnicalDetail('15217.400.0', '')).toBe(
+        '15217.400.0 (from checklist)'
+      );
+      expect(formatFirmwareTechnicalDetail('15217.400.0', '15217.400.0')).toBe(
+        '15217.400.0 (from checklist)'
+      );
+      expect(formatFirmwareTechnicalDetail('', '')).toBe(
+        'Satlab stable firmware'
+      );
+    });
+  });
+
   describe('buildTechnicalDetailRows', () => {
     it('describes the checklist with its device and the preset with ID and version', () => {
       const rows = buildTechnicalDetailRows({
@@ -175,7 +195,7 @@ describe('technical-details-helpers', () => {
         'Error (dut-2)',
         'Blocked link (dut-1)',
       ]);
-      expect(valueOf(rows, 'Firmware')).toBe(FIRMWARE_NOTE);
+      expect(valueOf(rows, 'Firmware')).toBe(STABLE_FIRMWARE);
       expect(valueOf(rows, 'Concurrency')).toBe('Up to 4 presets at a time');
       expect(valueOf(rows, 'Job link (dut-1)')).toBe(JOB);
       expect(valueOf(rows, 'Blocked link (dut-1)')).toBe('http://insecure/b/2');
@@ -444,6 +464,53 @@ describe('technical-details-helpers', () => {
       expect(valueOf(rows, 'Job link (dut-1)')).toBe(SCHEDUKE);
       expect(valueOf(rows, 'Error (dut-2)')).toBe(RAW_ERROR);
       expect(valueOf(rows, 'Blocked link (dut-1)')).toBe('http://insecure/lq');
+    });
+
+    it('renders dynamic LabQual Firmware detail for checklist, override, and stable states', () => {
+      const baseState = {result: null, labqualRows: [], errorDetail: ''};
+      expect(
+        valueOf(
+          buildPresetLaunchDetails(
+            assignment,
+            makePreset({tab: 'LABQUAL', firmwareVersion: ''}),
+            baseState
+          ),
+          'Firmware'
+        )
+      ).toBe('Satlab stable firmware');
+
+      expect(
+        valueOf(
+          buildPresetLaunchDetails(
+            assignment,
+            makePreset({tab: 'LABQUAL', firmwareVersion: '15217.400.0'}),
+            baseState
+          ),
+          'Firmware'
+        )
+      ).toBe('15217.400.0 (from checklist)');
+
+      expect(
+        valueOf(
+          buildPresetLaunchDetails(
+            assignment,
+            makePreset({tab: 'LABQUAL', firmwareVersion: '15217.400.0'}),
+            {...baseState, firmwareOverride: '15217.500.0'}
+          ),
+          'Firmware'
+        )
+      ).toBe('15217.500.0 (overrides checklist firmware 15217.400.0)');
+
+      expect(
+        valueOf(
+          buildPresetLaunchDetails(
+            assignment,
+            makePreset({tab: 'LABQUAL', firmwareVersion: ''}),
+            {...baseState, firmwareOverride: '15217.500.0'}
+          ),
+          'Firmware'
+        )
+      ).toBe('15217.500.0 (overrides Satlab stable firmware)');
     });
   });
 
