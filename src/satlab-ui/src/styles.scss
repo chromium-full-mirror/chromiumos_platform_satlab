@@ -281,6 +281,7 @@ a:hover {
   .mdc-floating-label,
   .mat-mdc-input-element,
   .mat-mdc-form-field-hint,
+  .mat-mdc-form-field-error,
   .mat-mdc-checkbox {
     font-family: $font-family !important;
   }
@@ -347,10 +348,10 @@ a:hover {
     .mdc-notched-outline__trailing {
       border-radius: 0 8px 8px 0;
     }
-    .mdc-text-field--focused .mdc-notched-outline > * {
+    .mdc-text-field--focused:not(.mdc-text-field--invalid) .mdc-notched-outline > * {
       border-color: #1a73e8 !important;
     }
-    .mdc-text-field--focused .mdc-floating-label {
+    .mdc-text-field--focused:not(.mdc-text-field--invalid) .mdc-floating-label {
       color: #1a73e8 !important;
     }
     .mat-mdc-input-element,
@@ -371,20 +372,22 @@ a:hover {
       height: auto;
       padding: 0;
     }
-    .mat-mdc-form-field-hint-wrapper {
+    .mat-mdc-form-field-hint-wrapper,
+    .mat-mdc-form-field-error-wrapper {
       padding: 0;
       min-height: 0;
       align-items: center;
-      &:has(.mat-mdc-form-field-hint) {
+      &:has(.mat-mdc-form-field-hint),
+      &:has(.mat-mdc-form-field-error) {
         padding: 4px 16px 0;
         min-height: 21px;
       }
     }
-    .mat-mdc-form-field-hint {
+    .mat-mdc-form-field-hint,
+    .mat-mdc-form-field-error {
       font-size: 12px;
       line-height: 17px;
       letter-spacing: normal !important;
-      color: #5f6368;
       overflow-wrap: anywhere;
       min-width: 0;
       max-width: 100%;
@@ -392,6 +395,9 @@ a:hover {
         display: none;
         content: none;
       }
+    }
+    .mat-mdc-form-field-hint {
+      color: #5f6368;
     }
   }
 

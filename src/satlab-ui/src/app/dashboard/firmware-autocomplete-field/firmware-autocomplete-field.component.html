@@ -1,0 +1,205 @@
+<div class="firmware-field flex min-w-0 flex-col gap-1.5">
+  <mat-form-field
+    appearance="outline"
+    subscriptSizing="dynamic"
+    class="w-full"
+  >
+    <mat-label>Firmware version</mat-label>
+    <input
+      #firmwareInput
+      #firmwareTrigger="matAutocompleteTrigger"
+      matInput
+      autocomplete="off"
+      name="firmwareVersion"
+      maxlength="32"
+      placeholder="e.g. 15217.500.0"
+      [formControl]="control"
+      [errorStateMatcher]="errorStateMatcher"
+      (keydown.enter)="onEnterKey($event, firmwareTrigger)"
+      [matAutocomplete]="firmwareAuto"
+      [matAutocompleteDisabled]="!state().enabled"
+      data-testid="firmware-input"
+    />
+    <mat-spinner
+      *ngIf="state().loadingMilestones || state().loadingVersions"
+      matSuffix
+      diameter="16"
+      class="field-spinner mr-2"
+      aria-label="Loading firmware suggestions"
+      data-testid="firmware-suggestions-spinner"
+    ></mat-spinner>
+    <mat-autocomplete
+      #firmwareAuto="matAutocomplete"
+      class="dashboard-select-panel build-autocomplete-panel"
+      (optionSelected)="onOptionSelected($event)"
+    >
+      <mat-option
+        *ngFor="let version of filteredVersions(); trackBy: trackValue"
+        [value]="version"
+        data-testid="firmware-suggestion-option"
+      >
+        <span class="build-option-row">
+          <span class="build-option-id">{{ version }}</span>
+          <span
+            *ngIf="isChecklistVersion(version)"
+            class="build-cycle-tag"
+            data-testid="firmware-assigned-tag"
+            >(Assigned)</span
+          >
+        </span>
+      </mat-option>
+    </mat-autocomplete>
+
+    <ng-template #resetBtnTpl>
+      <button
+        type="button"
+        class="field-link-btn cursor-pointer text-xs font-medium"
+        aria-label="Reset firmware version"
+        (click)="onResetClick()"
+        data-testid="firmware-reset-btn"
+      >
+        Reset
+      </button>
+    </ng-template>
+
+    <mat-error
+      class="firmware-error inline-flex flex-wrap items-center gap-x-1.5 gap-y-1"
+      data-testid="firmware-error"
+    >
+      <span>{{ errorMessage() }}</span>
+      <ng-container
+        *ngIf="isOverridden()"
+        [ngTemplateOutlet]="resetBtnTpl"
+      ></ng-container>
+    </mat-error>
+
+    <mat-hint
+      *ngIf="isOverridden(); else defaultHintTpl"
+      class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
+      data-testid="firmware-override-cue"
+    >
+      <mat-icon class="field-icon override-icon shrink-0"
+        >warning_amber</mat-icon
+      >
+      <span *ngIf="trimmedChecklist(); else stableOverrideTpl"
+        >Overrides checklist firmware
+        <strong>{{ trimmedChecklist() }}</strong></span
+      >
+      <ng-template #stableOverrideTpl>
+        <span>Overrides Satlab stable firmware</span>
+      </ng-template>
+      <ng-container [ngTemplateOutlet]="resetBtnTpl"></ng-container>
+    </mat-hint>
+
+    <ng-template #defaultHintTpl>
+      <mat-hint data-testid="firmware-hint">{{ defaultHint() }}</mat-hint>
+    </ng-template>
+  </mat-form-field>
+
+  <div
+    *ngIf="state().enabled"
+    class="suggestions-meta flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 text-xs"
+    data-testid="firmware-suggestions-meta"
+  >
+    <span
+      class="suggestions-caption min-w-0"
+      aria-live="polite"
+      data-testid="firmware-suggestions-caption"
+    >
+      <ng-container *ngIf="state().loadingMilestones; else milestonesReadyTpl">
+        Loading firmware suggestions...
+      </ng-container>
+      <ng-template #milestonesReadyTpl>
+        <ng-container *ngIf="state().loadingVersions; else versionsReadyTpl">
+          Loading firmware builds on
+          <span class="milestone-name">M{{ state().activeMilestone }}</span>...
+        </ng-container>
+        <ng-template #versionsReadyTpl>
+          <ng-container
+            *ngIf="
+              state().milestonesError || state().versionsError;
+              else loadedCaptionTpl
+            "
+          >
+            Couldn't load firmware suggestions. Enter a version above.
+            <button
+              type="button"
+              class="field-link-btn ml-1 cursor-pointer text-xs font-medium"
+              (click)="retrySuggestions()"
+              data-testid="firmware-retry-btn"
+            >
+              Retry
+            </button>
+          </ng-container>
+          <ng-template #loadedCaptionTpl>
+            <ng-container
+              *ngIf="state().activeMilestone; else noMilestonesCaptionTpl"
+            >
+              <ng-container
+                *ngIf="state().versions.length > 0; else emptyMilestoneTpl"
+              >
+                Firmware builds on
+                <span class="milestone-name"
+                  >M{{ state().activeMilestone }}</span
+                >
+              </ng-container>
+              <ng-template #emptyMilestoneTpl>
+                No firmware builds on
+                <span class="milestone-name"
+                  >M{{ state().activeMilestone }}</span
+                >. Enter a version above.
+              </ng-template>
+            </ng-container>
+            <ng-template #noMilestonesCaptionTpl>
+              No recent firmware found. Enter a version above.
+            </ng-template>
+          </ng-template>
+        </ng-template>
+      </ng-template>
+    </span>
+
+    <button
+      *ngIf="state().milestones.length > 1"
+      type="button"
+      class="field-link-btn shrink-0 cursor-pointer text-xs font-medium"
+      [attr.aria-expanded]="state().pickerOpen"
+      [attr.aria-controls]="state().pickerOpen ? milestonePickerId : null"
+      (click)="toggleMilestonePicker()"
+      data-testid="toggle-milestone-picker-btn"
+    >
+      {{ state().pickerOpen ? 'Hide milestone' : 'Change milestone' }}
+    </button>
+  </div>
+
+  <div
+    *ngIf="
+      state().enabled && state().milestones.length > 1 && state().pickerOpen
+    "
+    [id]="milestonePickerId"
+    class="milestone-picker min-w-0 pt-2"
+    data-testid="milestone-picker"
+  >
+    <mat-form-field
+      appearance="outline"
+      subscriptSizing="dynamic"
+      class="w-full"
+    >
+      <mat-label>Firmware milestone</mat-label>
+      <mat-select
+        [value]="state().activeMilestone"
+        (selectionChange)="onMilestoneSelected($event.value)"
+        placeholder="Select a milestone"
+        panelClass="dashboard-select-panel build-branch-select-panel"
+        data-testid="milestone-select"
+      >
+        <mat-option
+          *ngFor="let milestone of state().milestones; trackBy: trackValue"
+          [value]="milestone"
+          data-testid="milestone-option"
+        >
+          M{{ milestone }}
+        </mat-option>
+      </mat-select>
+    </mat-form-field>
+  </div>
+</div>

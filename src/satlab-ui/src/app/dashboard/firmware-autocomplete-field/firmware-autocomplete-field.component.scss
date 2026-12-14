@@ -1,0 +1,7 @@
+@use '../autocomplete-field';
+
+.firmware-error {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
