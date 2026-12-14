@@ -1,5 +1,7 @@
-import {IPresetView} from '../../models/presets';
+import {IPresetView, trimText} from '../../models/presets';
 import {normalizeUniqueSorted} from '../../services/preset-build-suggestions.service';
+
+export {trimText};
 
 export interface IBuildLoadContext {
   readonly key: string;
@@ -51,11 +53,6 @@ export const INITIAL_SUGGESTION_STATE: ISuggestionLoadState = {
   loadingBranches: false,
   branchesError: false,
 };
-
-/** Trims a nullable string into a safe string. */
-export function trimText(value: string | null | undefined): string {
-  return (value ?? '').trim();
-}
 
 const TEST_TARGET_PRODUCTS: ReadonlyMap<string, readonly string[]> = new Map([
   ['desktop_test_suites_x86_64', ['aosp_x86_64_desktop']],

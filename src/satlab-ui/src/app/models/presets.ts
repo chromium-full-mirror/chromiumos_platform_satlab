@@ -121,6 +121,11 @@ export interface ILaunchAssignmentPresetsResult {
  */
 export const BARE_FIRMWARE_VERSION_RE = /^\d{1,10}\.\d{1,10}\.\d{1,10}$/;
 
+/** Trims a nullable string into a safe string. */
+export function trimText(value: string | null | undefined): string {
+  return (value ?? '').trim();
+}
+
 /**
  * Returns the canonical trimmed HTTPS URL if `rawUrl` is a syntactically valid
  * HTTPS URL, or null otherwise so rendered LUCI build links cannot inject
