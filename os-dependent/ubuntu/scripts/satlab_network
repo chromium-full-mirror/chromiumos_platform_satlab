@@ -8,8 +8,10 @@ source /etc/satlab/satlab.conf
 # Apply firewall rules early before waiting for interfaces or pulling images.
 SATLAB_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "${SATLAB_SCRIPT_DIR}/satlab_firewall" ]; then
-    bash "${SATLAB_SCRIPT_DIR}/satlab_firewall" || \
-        echo "Error: Failed to apply Satlab firewall rules." >&2
+    if ! bash "${SATLAB_SCRIPT_DIR}/satlab_firewall"; then
+        echo "Error: Failed to apply Satlab firewall rules; aborting network startup." >&2
+        exit 1
+    fi
 fi
 
 ##################################################################
