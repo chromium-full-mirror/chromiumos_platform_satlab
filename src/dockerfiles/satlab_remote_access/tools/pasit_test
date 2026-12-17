@@ -96,6 +96,19 @@ CROS_PASIT_RUN_CONTAINER_NAME="cros_pasit_run_container"
 # PASSPORT_CONTAINER_TIMEOUT overrides PASIT_CONTAINER_TIMEOUT for passport.
 PASIT_CONTAINER_TIMEOUT="${PASIT_CONTAINER_TIMEOUT:-1h}"
 PASSPORT_CONTAINER_TIMEOUT="${PASSPORT_CONTAINER_TIMEOUT:-${PASIT_CONTAINER_TIMEOUT}}"
+PASIT_DOCKER_CONFIG_DIR=""
+
+cleanup_docker_config() {
+  if [[ -n "${PASIT_DOCKER_CONFIG_DIR}" ]]; then
+    rm -rf "${PASIT_DOCKER_CONFIG_DIR}"
+    PASIT_DOCKER_CONFIG_DIR=""
+  fi
+}
+# Non-interactive Bash skips EXIT traps on unhandled signals; exit with 128+sig.
+trap cleanup_docker_config EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Define ANSI color codes
 # Note: \e or \x1B both represent the ESC character
@@ -546,8 +559,7 @@ function start_servod() {
 }
 
 start_passport() {
-  if ! docker exec -i compose sh -c \
-    "/usr/local/bin/docker pull ${PASSPORT_DOCKER_IMAGE}"; then
+  if ! DOCKER_CONFIG="${PASIT_DOCKER_CONFIG_DIR}" docker pull "${PASSPORT_DOCKER_IMAGE}"; then
     log_color ERROR "failed to pull latest passport docker image"
     exit 1
   fi
@@ -609,30 +621,45 @@ start_passport() {
   log_color GOOD "passport started,PASSPORT_IP: ${PASSPORT_IP}"
 }
 
-setup_docker_credentials() {
-  if ! docker exec -i compose sh -c \
-      "cat /home/satlab/keys/pubsub-key-do-not-delete.json \
-      | /usr/local/bin/docker login -u _json_key --password-stdin \
-      ${PASSPORT_DOCKER_REGISTRY}" > /dev/null 2>&1; then
-    log_color ERROR "Failed to login to docker registry."
+docker_login_registry() {
+  local registry="$1"
+  local required="${2:-true}"
+  local key_file="/home/satlab/keys/pubsub-key-do-not-delete.json"
+  if [[ ! -r "${key_file}" ]]; then
+    log_color ERROR "Registry key not found or unreadable at ${key_file}."
     exit 1
   fi
-  if ! docker exec -i compose sh -c \
-      "cat /home/satlab/keys/pubsub-key-do-not-delete.json \
-      | /usr/local/bin/docker login -u _json_key --password-stdin \
-      ${PASSPORT_INTERNAL_DOCKER_REGISTRY}" > /dev/null 2>&1; then
-    log_color WARN "Failed to login to internal docker registry."
+  # Use a temporary DOCKER_CONFIG so authentication works without a running
+  # compose container and leaves no credentials behind after exit.
+  if [[ -z "${PASIT_DOCKER_CONFIG_DIR}" ]]; then
+    if ! PASIT_DOCKER_CONFIG_DIR="$(mktemp -d)" || [[ -z "${PASIT_DOCKER_CONFIG_DIR}" ]]; then
+      log_color ERROR "Failed to create temporary Docker config directory."
+      exit 1
+    fi
+  fi
+  local login_output
+  if ! login_output="$(DOCKER_CONFIG="${PASIT_DOCKER_CONFIG_DIR}" docker login \
+      -u _json_key --password-stdin "${registry}" < "${key_file}" 2>&1)"; then
+    if [[ "${required}" == "true" ]]; then
+      log_color ERROR "Failed to login to docker registry ${registry}: ${login_output}"
+      exit 1
+    fi
+    log_color WARN "Failed to login to optional docker registry ${registry}: ${login_output}"
+    return 1
   fi
 }
 
+setup_docker_credentials() {
+  docker_login_registry "${PASSPORT_DOCKER_REGISTRY}" true
+  docker_login_registry "${PASSPORT_INTERNAL_DOCKER_REGISTRY}" false || true
+}
+
 pull_pasit_testbed_containers() {
-  if ! docker exec -i compose sh -c \
-    "/usr/local/bin/docker pull ${PASIT_ANDROID_IMAGE}"; then
+  if ! DOCKER_CONFIG="${PASIT_DOCKER_CONFIG_DIR}" docker pull "${PASIT_ANDROID_IMAGE}"; then
     log_color ERROR "failed to pull ${PASIT_ANDROID_IMAGE}"
     exit 1
   fi
-  if ! docker exec -i compose sh -c \
-    "/usr/local/bin/docker pull ${PASIT_CROS_IMAGE}"; then
+  if ! DOCKER_CONFIG="${PASIT_DOCKER_CONFIG_DIR}" docker pull "${PASIT_CROS_IMAGE}"; then
     log_color WARN "failed to pull ${PASIT_CROS_IMAGE} proceeding without it..."
   fi
 }
@@ -974,13 +1001,14 @@ if [[ "${UPLOAD_LOGS}" -eq 1 ]]; then
   exit 0
 elif [[ "${PASSPORT_CLIENT}" -eq 1 ]]; then
   # Always restart passport so client invocations get a fresh container timeout.
-  setup_docker_credentials
+  docker_login_registry "${PASSPORT_DOCKER_REGISTRY}" true
   start_passport
+  cleanup_docker_config
   refresh_active_passport_host
   docker run --rm -it --volume ${PASIT_VOLUME_NAME}:/workdir -w /workdir \
    --network=host "${PASSPORT_DOCKER_IMAGE}" \
    /usr/bin/cros-passport ${forwarded_args}
-  exit 0
+  exit $?
 fi
 if [[ "${QUICK_MODE}" -ne 1 ]]; then
   TEMP_DIR="$(mktemp -d)"
@@ -1005,6 +1033,7 @@ if [[ "${QUICK_MODE}" -ne 1 ]]; then
   determine_cros_or_android
   pull_pasit_testbed_containers
   start_passport
+  cleanup_docker_config
   start_servod
   generate_pasit_config
   echo -e "${DUT_IP}" > /tmp/pasit_dut_ip.txt
