@@ -38,6 +38,7 @@ SERVO_MODEL_ARG=""
 SERVO_SERIAL=""
 SERVO_BOARD=""
 SERVO_MODEL=""
+DUT_IP_OVERRIDE="${DUT_IP_OVERRIDE:-}"
 
 usage() {
   echo "Usage: $0 [-h|--help] [-q|--quick] [-p|--passport] [-u|--upload-logs] [--pause-on-fail <seconds>] [--] [args...]"
@@ -51,7 +52,8 @@ usage() {
   echo "  --unenrolled        Enable unenrolled DUT mode."
   echo "  --topology-file <file> [Optional with --unenrolled] Path to local topology JSON file"
   echo "                      (if omitted, UFS topology is used. Download from go/pasit-drive and SCP)."
-  echo "  --dut-ip <ip>       [Optional with --unenrolled] Explicit DUT IP address (bypasses discovery)."
+  echo "  --dut-ip <ip>       Explicit DUT IP address (selects target DUT on multi-DUT Satlabs;"
+  echo "                      bypasses DHCP discovery with --unenrolled)."
   echo "  --servo-serial <serial> [Optional with --unenrolled] Override discovered servo serial."
   echo "  --servo-board <board>   [Required with --unenrolled] Servo board name (e.g. brya)."
   echo "  --servo-model <model>   [Optional with --unenrolled] Override discovered model name."
@@ -216,26 +218,92 @@ discover_unenrolled_dut_ip() {
 }
 
 discover_servo_serial() {
-  log_color INFO "Discovering Servo serial via lsusb..."
-  local servo_lines
-  servo_lines=$(lsusb | grep -i "Servo" || true)
-  if [[ -z "${servo_lines}" ]]; then
+  log_color INFO "Discovering Servo serial..."
+  local servo_jq='first(.. | (.servoSerial? // .servo_serial?) | select(. != null and . != "")) // empty'
+  local all_serials=()
+  mapfile -t all_serials < <(
+    lsusb | awk 'tolower($0) ~ /servo/ {gsub(/[()]/, "", $NF); if ($NF != "") print $NF}'
+  )
+  if (( ${#all_serials[@]} == 0 )); then
     log_color ERROR "No Servo devices found in lsusb output."
     return 1
   fi
 
-  local count
-  count=$(echo "${servo_lines}" | wc -l)
-  if [[ "${count}" -gt 1 ]]; then
-    log_color WARN "Multiple Servo devices found:"
-    echo "${servo_lines}"
-    log_color ERROR "Please specify which one to use with --servo-serial."
-    return 1
+  local -A on_usb=()
+  local serial
+  for serial in "${all_serials[@]}"; do
+    on_usb["${serial}"]=1
+  done
+
+  # 1. Prefer UFS servoSerial for DUT_ID when present on USB.
+  local ufs_serial=""
+  if [[ -s "${DUT_INFO_FILE}" ]]; then
+    ufs_serial=$(jq -r "${servo_jq}" "${DUT_INFO_FILE}" 2>/dev/null)
+  elif [[ -n "${DUT_ID}" ]]; then
+    ufs_serial=$(satlab get dut "${DUT_ID}" 2>/dev/null | jq -r "${servo_jq}" 2>/dev/null)
+  fi
+  if [[ -n "${ufs_serial}" ]]; then
+    if [[ -n "${on_usb[${ufs_serial}]:-}" ]]; then
+      SERVO_SERIAL="${ufs_serial}"
+      log_color GOOD "Discovered Servo Serial (from UFS for ${DUT_ID}): ${SERVO_SERIAL}"
+      return 0
+    fi
+    log_color WARN "UFS servoSerial ${ufs_serial} for ${DUT_ID} not found on USB; falling back to USB discovery."
   fi
 
-  SERVO_SERIAL=$(echo "${servo_lines}" | awk '{print $NF}' | tr -d ')')
-  log_color GOOD "Discovered Servo Serial: ${SERVO_SERIAL}"
-  return 0
+  # 2. Exclude Servos bound to other active servod containers or sibling UFS DUTs.
+  local target_ctr="${DUT_ID}-docker_servod"
+  local container
+  local -A active_ctr=()
+  while IFS= read -r container; do
+    if [[ -z "${container}" || "${container}" == "${target_ctr}" ]]; then
+      continue
+    fi
+    serial=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "${container}" 2>/dev/null \
+      | awk -F= '$1 == "SERIAL" {print $2}')
+    if [[ -n "${serial}" ]]; then
+      active_ctr["${serial}"]="${container}"
+    fi
+  done < <(docker ps --filter "name=docker_servod" --format '{{.Names}}' 2>/dev/null)
+
+  local dns_duts=()
+  mapfile -t dns_duts < <(
+    satlab get dns 2>/dev/null \
+      | awk 'tolower($0) !~ /ip.*power/ && $1 != "192.168.231.110" && /satlab-/ {print $2}'
+  )
+  # Skip sibling UFS exclusion on 1-DUT/1-Servo benches so swapped/template names still match.
+  local -A ufs_dut=()
+  local dns_dut
+  if (( ${#dns_duts[@]} > 1 || ${#all_serials[@]} > 1 )); then
+    for dns_dut in "${dns_duts[@]}"; do
+      if [[ -z "${dns_dut}" || "${dns_dut}" == "${DUT_ID}" ]]; then
+        continue
+      fi
+      serial=$(satlab get dut "${dns_dut}" 2>/dev/null | jq -r "${servo_jq}" 2>/dev/null)
+      if [[ -n "${serial}" ]]; then
+        ufs_dut["${serial}"]="${dns_dut}"
+      fi
+    done
+  fi
+
+  local unclaimed=()
+  for serial in "${all_serials[@]}"; do
+    if [[ -z "${active_ctr[${serial}]:-}" && -z "${ufs_dut[${serial}]:-}" ]]; then
+      unclaimed+=("${serial}")
+    fi
+  done
+  if (( ${#unclaimed[@]} == 1 )); then
+    SERVO_SERIAL="${unclaimed[0]}"
+    log_color GOOD "Discovered Servo Serial: ${SERVO_SERIAL}"
+    return 0
+  fi
+
+  log_color WARN "Unable to uniquely resolve Servo for ${DUT_ID}:"
+  for serial in "${all_serials[@]}"; do
+    log_color WARN "  ${serial} (UFS DUT: ${ufs_dut[${serial}]:-unassigned}, active container: ${active_ctr[${serial}]:-none})"
+  done
+  log_color ERROR "Please specify which one to use with --servo-serial."
+  return 1
 }
 
 discover_model() {
@@ -301,7 +369,7 @@ setup_unenrolled_dut() {
     cp "${TOPOLOGY_FILE}" "${PASIT_JSON_FILE}"
     DUT_ID=$(jq -r .hostname "${PASIT_JSON_FILE}" 2>/dev/null)
     if [[ -z "${DUT_ID}" || "${DUT_ID}" == "null" ]]; then
-      DUT_ID=$(jq -r '.devices[] | select(.type == "DUT") | .id' "${PASIT_JSON_FILE}" 2>/dev/null)
+      DUT_ID=$(jq -r 'first(.devices[] | select(.type == "DUT") | .id) // empty' "${PASIT_JSON_FILE}" 2>/dev/null)
     fi
     if [[ -z "${DUT_ID}" || "${DUT_ID}" == "null" ]]; then
       log_color ERROR "Could not determine DUT ID from topology file."
@@ -317,10 +385,10 @@ setup_unenrolled_dut() {
   # IP Discovery
   if [[ -n "${DUT_IP_ARG}" ]]; then
     DUT_IP="${DUT_IP_ARG}"
-  else
-    if ! discover_unenrolled_dut_ip; then
-      exit 1
-    fi
+  elif [[ -n "${DUT_IP_OVERRIDE}" ]]; then
+    DUT_IP="${DUT_IP_OVERRIDE}"
+  elif ! discover_unenrolled_dut_ip; then
+    exit 1
   fi
 
   # Servo Serial Discovery
@@ -388,26 +456,29 @@ check_satlab_drone_running_tests() {
 get_dut_info() {
   local dns_info="$(satlab get dns)"
   local dut_line="$(echo "$dns_info" | grep "satlab-" | grep -v -i -E "ip.*power|192.168.231.110")"
+  local target_ip="${DUT_IP_ARG:-${DUT_IP_OVERRIDE}}"
   DUT_LINE_COUNT="$(echo "$dut_line" | wc -l)"
   if [[ "${DUT_LINE_COUNT}" -eq 0 ]]; then
     log_color ERROR "Could not find any DUT in satlab DNS config."
     exit 1
+  elif [[ -n "${target_ip}" ]]; then
+    DUT_IP="${target_ip}"
   elif [[ "${DUT_LINE_COUNT}" -gt 1 ]]; then
-    if [[ "${DUT_IP_OVERRIDE}" == "" ]]; then
-      log_color INFO "Found the following DUTs:"
-      echo "$dut_line"
-      log_color ERROR "Found multiple DUTs in satlab DNS config, please check"
-      log_color ERROR "the satlab config and remove any extra DUTs or set"
-      log_color ERROR "the DUT_IP_OVERRIDE environment variable to the IP"
-      log_color ERROR "address of the DUT you want to use."
-      log_color ERROR "For example: export DUT_IP_OVERRIDE=192.168.231.123"
-      exit 1
-    fi
-    DUT_IP="${DUT_IP_OVERRIDE}"
+    log_color INFO "Found the following DUTs:"
+    echo "$dut_line"
+    log_color ERROR "Found multiple DUTs in satlab DNS config, please check"
+    log_color ERROR "the satlab config and remove any extra DUTs, pass --dut-ip <ip>,"
+    log_color ERROR "or set the DUT_IP_OVERRIDE environment variable to the IP"
+    log_color ERROR "address of the DUT you want to use."
+    log_color ERROR "For example: export DUT_IP_OVERRIDE=192.168.231.123"
+    exit 1
   else
     DUT_IP="$(echo "$dut_line" | awk '{print $1}')"
   fi
   DUT_ID="$(echo "$dut_line" | awk -v ip="${DUT_IP}" '$1 == ip {print $2}')"
+  if [[ -z "${DUT_ID}" && "${UNENROLLED}" -eq 1 && "${DUT_LINE_COUNT}" -eq 1 ]]; then
+    DUT_ID="$(echo "$dut_line" | awk '{print $2}')"
+  fi
   if [[ -z "${DUT_ID}" ]]; then
     log_color ERROR "Could not find DUT ID for DUT IP ${DUT_IP} in satlab DNS config."
     exit 1
@@ -425,7 +496,9 @@ function start_servod() {
   local SERVO_CONTAINER_NAME
   log_color INFO "Setting up servod for ${DUT_ID}..."
 
-  SERVO_CONTAINER_NAME=$(jq -r '.. | .servoHostname? | select(. != null)' "${DUT_INFO_FILE}")
+  SERVO_CONTAINER_NAME=$(jq -r \
+    'first(.. | (.servoHostname? // .servo_hostname?) | select(. != null and . != "")) // empty' \
+    "${DUT_INFO_FILE}")
   if [[ -z "${SERVO_CONTAINER_NAME}" ]]; then
     SERVO_CONTAINER_NAME="${DUT_ID}-docker_servod"
   fi
@@ -573,8 +646,8 @@ determine_cros_or_android() {
       exit 1
     fi
     DEVICE_TYPE="android"
-    FINGERPRINT="$(adb shell getprop ro.build.fingerprint)"
-    CODENAME="$(adb shell getprop ro.build.version.codename)"
+    FINGERPRINT="$(adb -s "${DUT_IP}:${android_port}" shell getprop ro.build.fingerprint | tr -d '\r')"
+    CODENAME="$(adb -s "${DUT_IP}:${android_port}" shell getprop ro.build.version.codename | tr -d '\r')"
     if [[ -z "${FINGERPRINT}" || -z "${CODENAME}" ]]; then
       log_color ERROR "Failed to get fingerprint or codename from ADB for ${DUT_IP}."
       exit 1
@@ -686,6 +759,9 @@ generate_pasit_config() {
   if [[ "${DEVICE_TYPE}" == "cros" ]]; then
     sed -i "s/AndroidDevice:.*/CrosDevice:\n    - hostname: ${DUT_IP}/" \
       ${TEMP_DIR}/pasit_config.yaml
+  else
+    sed -i "s/AndroidDevice:.*/AndroidDevice:\n    - serial: ${DUT_IP}:5555/" \
+      "${TEMP_DIR}/pasit_config.yaml"
   fi
   # passport service_host -> IP address of passport container
   update_passport_service_host "${TEMP_DIR}/pasit_config.yaml"
