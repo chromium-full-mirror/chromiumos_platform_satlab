@@ -84,6 +84,14 @@ export class AutoQualComponent implements OnInit, OnDestroy {
     'id',
     'target',
     'buildID',
+    'apRo',
+    'apRw',
+    'ecRo',
+    'ecRw',
+    'gscRo',
+    'gscRw',
+    'fpmcuRo',
+    'fpmcuRw',
     'pool',
     'testplan',
     'createdAt',
@@ -91,10 +99,31 @@ export class AutoQualComponent implements OnInit, OnDestroy {
     'resultsLink',
     'actions',
   ];
+  private readonly DEFAULT_COLUMNS = this.ALL_COLUMNS.filter(
+    col =>
+      ![
+        'apRo',
+        'apRw',
+        'ecRo',
+        'ecRw',
+        'gscRo',
+        'gscRw',
+        'fpmcuRo',
+        'fpmcuRw',
+      ].includes(col)
+  );
   protected COLUMN_NAME_MAP: Record<string, string> = {
     id: 'Request ID',
     target: 'Target',
     buildID: 'Build ID',
+    apRo: 'AP RO',
+    apRw: 'AP RW',
+    ecRo: 'EC RO',
+    ecRw: 'EC RW',
+    gscRo: 'GSC RO',
+    gscRw: 'GSC RW',
+    fpmcuRo: 'FPMCU RO',
+    fpmcuRw: 'FPMCU RW',
     pool: 'Pool',
     testplan: 'TestPlan/Suite',
     createdAt: 'Created At',
@@ -116,7 +145,7 @@ export class AutoQualComponent implements OnInit, OnDestroy {
   });
   protected scheduleRunloading$ = toObservable(this.isScheduleRunLoading);
 
-  protected selectedColumns = signal<string[]>([...this.ALL_COLUMNS]);
+  protected selectedColumns = signal<string[]>([...this.DEFAULT_COLUMNS]);
   protected displayedColumns = computed(() => {
     const selected = this.selectedColumns();
     return this.ALL_COLUMNS.filter(col => selected.includes(col));
@@ -712,6 +741,7 @@ export class AutoQualComponent implements OnInit, OnDestroy {
             const date = eff.getCreatedAt()?.toDate() || null;
             const status = this.STATE_MAPPING[eff.getState()] || Status.UNKNOWN;
             const resultLink = eff.getTesthausUrl();
+            const fw = extractFirmwareColumns(eff.getFirmwareConfigsList());
 
             return {
               id: {str: effortId},
@@ -719,6 +749,14 @@ export class AutoQualComponent implements OnInit, OnDestroy {
                 str: board && model ? `${board}/${model}` : '',
               },
               buildID: {str: build},
+              apRo: {str: fw.apRo},
+              apRw: {str: fw.apRw},
+              ecRo: {str: fw.ecRo},
+              ecRw: {str: fw.ecRw},
+              gscRo: {str: fw.gscRo},
+              gscRw: {str: fw.gscRw},
+              fpmcuRo: {str: fw.fpmcuRo},
+              fpmcuRw: {str: fw.fpmcuRw},
               pool: {
                 str: pools.map(p => p.getLabel()).join(','),
               },
@@ -963,10 +1001,88 @@ export class AutoQualComponent implements OnInit, OnDestroy {
   }
 }
 
+interface FirmwareColumns {
+  apRo: string;
+  apRw: string;
+  ecRo: string;
+  ecRw: string;
+  gscRo: string;
+  gscRw: string;
+  fpmcuRo: string;
+  fpmcuRw: string;
+}
+
+function extractFirmwareColumns(
+  configs: TestEffort.FirmwareConfig[]
+): FirmwareColumns {
+  const cols: FirmwareColumns = {
+    apRo: '',
+    apRw: '',
+    ecRo: '',
+    ecRw: '',
+    gscRo: '',
+    gscRw: '',
+    fpmcuRo: '',
+    fpmcuRw: '',
+  };
+
+  for (const cfg of configs) {
+    const target = cfg.getFirmwareTarget();
+    if (!target) {
+      continue;
+    }
+
+    let prefix: 'ap' | 'ec' | 'gsc' | 'fpmcu' | null = null;
+    let version = '';
+    const ap = target.getAp();
+    const ec = target.getEc();
+    const gsc = target.getGsc();
+    const fpmcu = target.getFpmcu();
+
+    if (ap) {
+      prefix = 'ap';
+      version = `${ap.getMajorVersion()}.${ap.getMinorVersion()}.${ap.getPatchNumber()}`;
+    } else if (ec) {
+      prefix = 'ec';
+      version = `${ec.getMajorVersion()}.${ec.getMinorVersion()}.${ec.getPatchNumber()}`;
+    } else if (gsc) {
+      prefix = 'gsc';
+      version = `${gsc.getMajorVersion()}.${gsc.getMinorVersion()}.${gsc.getGeneration()}`;
+    } else if (fpmcu) {
+      prefix = 'fpmcu';
+      version = `${fpmcu.getMajorVersion()}.${fpmcu.getMinorVersion()}.${fpmcu.getPatchNumber()}`;
+    }
+
+    if (!prefix) {
+      continue;
+    }
+
+    // MoblabAPI merges RO and RW into one FirmwareConfig when they share the
+    // same target and version, so iterate all firmware_types.
+    for (const fwType of cfg.getFirmwareTypesList()) {
+      if (fwType === TestEffort.FirmwareType.FIRMWARE_TYPE_READ_ONLY) {
+        cols[`${prefix}Ro`] = version;
+      } else if (fwType === TestEffort.FirmwareType.FIRMWARE_TYPE_READ_WRITE) {
+        cols[`${prefix}Rw`] = version;
+      }
+    }
+  }
+
+  return cols;
+}
+
 interface AutoQualTestRecord {
   id: StringCell;
   target: StringCell;
   buildID: StringCell;
+  apRo: StringCell;
+  apRw: StringCell;
+  ecRo: StringCell;
+  ecRw: StringCell;
+  gscRo: StringCell;
+  gscRw: StringCell;
+  fpmcuRo: StringCell;
+  fpmcuRw: StringCell;
   pool: StringCell;
   testplan: StringCell;
   createdAt: DateCell;

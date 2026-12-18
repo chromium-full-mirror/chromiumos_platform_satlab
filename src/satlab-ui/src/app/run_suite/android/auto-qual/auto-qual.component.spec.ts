@@ -237,6 +237,152 @@ describe('AutoQualComponent', () => {
       expect(record.status.status).toBe(Status.UNKNOWN);
       expect(record.actions[0].isDisabled).toBeFalse();
     });
+
+    it('should leave firmware columns empty when firmware_configs is absent', () => {
+      const effort = new TestEffort().setId('effort-empty');
+      androidServiceSpy.listTestEfforts.and.returnValue(
+        of(new ListTestEffortsResponse().setEffortsList([effort]))
+      );
+
+      const comp = component as unknown as TestComponent;
+      comp.onReloadTestRecordsClicked();
+
+      const record = comp.testRecords()[0];
+      expect(record.apRo).toEqual({str: ''});
+      expect(record.apRw).toEqual({str: ''});
+      expect(record.ecRo).toEqual({str: ''});
+      expect(record.ecRw).toEqual({str: ''});
+      expect(record.gscRo).toEqual({str: ''});
+      expect(record.gscRw).toEqual({str: ''});
+      expect(record.fpmcuRo).toEqual({str: ''});
+      expect(record.fpmcuRw).toEqual({str: ''});
+    });
+
+    it('should extract merged and separate firmware configs including GSC generation', () => {
+      const apMerged = new TestEffort.FirmwareConfig()
+        .setFirmwareTarget(
+          new TestEffort.FirmwareTarget().setAp(
+            new TestEffort.FirmwareTestEffortVersion()
+              .setMajorVersion(16759)
+              .setMinorVersion(22)
+              .setPatchNumber(0)
+          )
+        )
+        .setFirmwareTypesList([
+          TestEffort.FirmwareType.FIRMWARE_TYPE_READ_ONLY,
+          TestEffort.FirmwareType.FIRMWARE_TYPE_READ_WRITE,
+        ]);
+      const ecRo = new TestEffort.FirmwareConfig()
+        .setFirmwareTarget(
+          new TestEffort.FirmwareTarget().setEc(
+            new TestEffort.FirmwareTestEffortVersion()
+              .setMajorVersion(16765)
+              .setMinorVersion(2)
+              .setPatchNumber(20)
+          )
+        )
+        .setFirmwareTypesList([
+          TestEffort.FirmwareType.FIRMWARE_TYPE_READ_ONLY,
+        ]);
+      const ecRw = new TestEffort.FirmwareConfig()
+        .setFirmwareTarget(
+          new TestEffort.FirmwareTarget().setEc(
+            new TestEffort.FirmwareTestEffortVersion()
+              .setMajorVersion(16765)
+              .setMinorVersion(2)
+              .setPatchNumber(21)
+          )
+        )
+        .setFirmwareTypesList([
+          TestEffort.FirmwareType.FIRMWARE_TYPE_READ_WRITE,
+        ]);
+      const gscRo = new TestEffort.FirmwareConfig()
+        .setFirmwareTarget(
+          new TestEffort.FirmwareTarget().setGsc(
+            new TestEffort.GscTestEffortVersion()
+              .setMajorVersion(0)
+              .setMinorVersion(24)
+              .setGeneration(1)
+          )
+        )
+        .setFirmwareTypesList([
+          TestEffort.FirmwareType.FIRMWARE_TYPE_READ_ONLY,
+        ]);
+      const gscRw = new TestEffort.FirmwareConfig()
+        .setFirmwareTarget(
+          new TestEffort.FirmwareTarget().setGsc(
+            new TestEffort.GscTestEffortVersion()
+              .setMajorVersion(0)
+              .setMinorVersion(24)
+              .setGeneration(2)
+          )
+        )
+        .setFirmwareTypesList([
+          TestEffort.FirmwareType.FIRMWARE_TYPE_READ_WRITE,
+        ]);
+      const fpmcuRw = new TestEffort.FirmwareConfig()
+        .setFirmwareTarget(
+          new TestEffort.FirmwareTarget().setFpmcu(
+            new TestEffort.FirmwareTestEffortVersion()
+              .setMajorVersion(2)
+              .setMinorVersion(3)
+              .setPatchNumber(4)
+          )
+        )
+        .setFirmwareTypesList([
+          TestEffort.FirmwareType.FIRMWARE_TYPE_READ_WRITE,
+          TestEffort.FirmwareType.FIRMWARE_TYPE_UNSPECIFIED,
+        ]);
+
+      const effort = new TestEffort()
+        .setId('effort-fw')
+        .setFirmwareConfigsList([
+          apMerged,
+          ecRo,
+          ecRw,
+          gscRo,
+          gscRw,
+          fpmcuRw,
+        ]);
+      androidServiceSpy.listTestEfforts.and.returnValue(
+        of(new ListTestEffortsResponse().setEffortsList([effort]))
+      );
+
+      const comp = component as unknown as TestComponent;
+      comp.onReloadTestRecordsClicked();
+
+      const record = comp.testRecords()[0];
+      expect(record.apRo).toEqual({str: '16759.22.0'});
+      expect(record.apRw).toEqual({str: '16759.22.0'});
+      expect(record.ecRo).toEqual({str: '16765.2.20'});
+      expect(record.ecRw).toEqual({str: '16765.2.21'});
+      expect(record.gscRo).toEqual({str: '0.24.1'});
+      expect(record.gscRw).toEqual({str: '0.24.2'});
+      expect(record.fpmcuRo).toEqual({str: ''});
+      expect(record.fpmcuRw).toEqual({str: '2.3.4'});
+    });
+
+    it('should hide all firmware columns by default and allow toggling them', () => {
+      const comp = component as unknown as TestComponent;
+      const cols = comp.displayedColumns();
+      for (const fwCol of [
+        'apRo',
+        'apRw',
+        'ecRo',
+        'ecRw',
+        'gscRo',
+        'gscRw',
+        'fpmcuRo',
+        'fpmcuRw',
+      ]) {
+        expect(cols).not.toContain(fwCol);
+      }
+
+      comp.onColumnClicked('apRo');
+      comp.onColumnClicked('gscRw');
+      expect(comp.displayedColumns()).toContain('apRo');
+      expect(comp.displayedColumns()).toContain('gscRw');
+    });
   });
 
   describe('cancel', () => {
@@ -313,7 +459,17 @@ describe('AutoQualComponent', () => {
 interface TestComponent {
   onReloadTestRecordsClicked: () => void;
   onCancelActionClicked: (recordId: string) => void;
+  onColumnClicked: (col: string) => void;
+  displayedColumns: () => string[];
   testRecords: () => Array<{
+    apRo: {str: string};
+    apRw: {str: string};
+    ecRo: {str: string};
+    ecRw: {str: string};
+    gscRo: {str: string};
+    gscRw: {str: string};
+    fpmcuRo: {str: string};
+    fpmcuRw: {str: string};
     status: {status: Status; message?: string};
     actions: Array<{isDisabled: boolean}>;
   }>;
