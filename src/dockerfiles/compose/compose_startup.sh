@@ -42,7 +42,7 @@ function pull_private_containers() {
 function start_private_containers () {
   # This is in case the device was not shutdown cleanly there might be
   # restarted containers (restarted by dockerd)
-  docker-compose down -t 1
+  docker-compose down -t 1 --remove-orphans
   docker-compose -f ./docker-compose.watchtower.yaml down -t 1
 
   docker-compose up -d conf_creator
@@ -130,7 +130,7 @@ function start_private_containers () {
 
 if [ "${1}" == "down" ]
 then
-  docker-compose down -t 1
+  docker-compose down -t 1 --remove-orphans
   docker-compose rm -s -f
 
   docker-compose -f ./docker-compose.watchtower.yaml down -t 1
