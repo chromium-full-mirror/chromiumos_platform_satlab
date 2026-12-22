@@ -7,7 +7,7 @@ import {
 } from '@angular/core/testing';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {NEVER, of, Subject, throwError} from 'rxjs';
-import {IPresetTestBuildResolution} from '../../models/presets';
+import {IDriveFile, IPresetTestBuildResolution} from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {TestBuildFieldComponent} from './test-build-field.component';
 import {
@@ -97,6 +97,42 @@ function androidResolution(
   };
 }
 
+function driveResolution(
+  overrides: Partial<IPresetTestBuildResolution> = {}
+): IPresetTestBuildResolution {
+  return {
+    presetId: 'p-sts',
+    suite: 'sts',
+    defaultBuild: {
+      source: 'PINNED_MULTI_ARCH',
+      buildId: '',
+      displayName: 'android-sts-17-{arch}.zip',
+      device: 'brya',
+      branch: '',
+    },
+    required: true,
+    allowOverride: true,
+    warnings: [],
+    input: {
+      kind: 'drive_archive',
+      driveType: 'sts',
+      pinnedVariants: [
+        {
+          arch: 'arm64',
+          testBuild: 'id-arm64',
+          testBuildName: 'android-sts-17-arm64.zip',
+        },
+        {
+          arch: 'x86_64',
+          testBuild: 'id-x86',
+          testBuildName: 'android-sts-17-x86_64.zip',
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
 describe('TestBuildFieldComponent', () => {
   let spy: jasmine.SpyObj<PresetBuildSuggestionsService>;
 
@@ -142,6 +178,13 @@ describe('TestBuildFieldComponent', () => {
     testId: string
   ): T | null {
     return el.querySelector<T>(`[data-testid="${testId}"]`);
+  }
+
+  function queryAll<T extends HTMLElement = HTMLElement>(
+    el: HTMLElement,
+    testId: string
+  ): T[] {
+    return Array.from(el.querySelectorAll<T>(`[data-testid="${testId}"]`));
   }
 
   function typeInto(
@@ -191,6 +234,25 @@ describe('TestBuildFieldComponent', () => {
     expect(query(el, 'test-build-override-cue')).toBeNull();
   });
 
+  it('uses batch results for Drive and Android without resolving per row', () => {
+    const {fixture, host, el} = setup(undefined, h => {
+      h.presetId.set('p-sts');
+      h.preResolved.set(driveResolution({warnings: ['Retry lookup']}));
+    });
+    expect(spy.listDrive).toHaveBeenCalledOnceWith('sts');
+    query(el, 'retry-resolve-btn')!.click();
+    expect(host.batchRetries).toBe(1);
+
+    host.preResolved.set(androidResolution({presetId: 'p-sts'}));
+    fixture.detectChanges();
+    typeInto(fixture, el, '15300001');
+    expect(query(el, 'test-build-android-field')).not.toBeNull();
+    expect(query(el, 'test-build-override-cue')).toBeNull();
+    expect(spy.resolvePresetTestBuilds).not.toHaveBeenCalled();
+    query(el, 'test-build-reset-btn')!.click();
+    expect(host.value()).toBe('');
+  });
+
   it('locks branch switching in android_build mode when branchLocked is true', () => {
     const {el} = setup(s => {
       s.resolvePresetTestBuilds.and.returnValue(
@@ -220,6 +282,114 @@ describe('TestBuildFieldComponent', () => {
     expect(query(el, 'test-build-hint')?.textContent).toContain(
       'Default: latest build on git_main-locked.'
     );
+  });
+
+  it('renders drive_archive mode, selects pinned variants and Drive options by ID while displaying filename', () => {
+    const files: IDriveFile[] = [
+      {id: 'id-arm64', name: 'android-sts-17-arm64.zip'},
+      {id: 'id-other', name: 'android-sts-16-arm64.zip'},
+    ];
+    const {fixture, host, el} = setup(
+      s => {
+        s.resolvePresetTestBuilds.and.returnValue(of([driveResolution()]));
+        s.listDrive.and.returnValue(of(files));
+      },
+      h => h.presetId.set('p-sts')
+    );
+
+    expect(query(el, 'test-build-drive-field')).not.toBeNull();
+    expect(query(el, 'drive-suggestions-caption')?.textContent).toContain(
+      '2 STS archives available in Drive.'
+    );
+    expect(host.latestState()?.required).toBeTrue();
+    expect(host.latestState()?.isValid).toBeFalse();
+    expect(query<HTMLButtonElement>(el, 'host-submit')!.disabled).toBeTrue();
+
+    // Pinned variant quick-picks emit canonical Drive ID and show filename.
+    const chips = queryAll<HTMLButtonElement>(el, 'pinned-variant-btn');
+    expect(chips.length).toBe(2);
+    chips[0].click();
+    fixture.detectChanges();
+    expect(host.value()).toBe('id-arm64');
+    expect(query<HTMLInputElement>(el, 'test-build-input')!.value).toBe(
+      'android-sts-17-arm64.zip'
+    );
+    expect(chips[0].getAttribute('aria-pressed')).toBe('true');
+    expect(query(el, 'test-build-override-cue')).toBeNull();
+    expect(query(el, 'test-build-reset-btn')?.textContent).toContain('Clear');
+    expect(host.latestState()?.isValid).toBeTrue();
+
+    // Typing after selecting replaces with raw text (e.g. Backspace or manual ID).
+    typeInto(fixture, el, 'id-other');
+    expect(host.value()).toBe('id-other');
+
+    // Selecting from autocomplete dropdown emits canonical ID and shows filename.
+    const input = query<HTMLInputElement>(el, 'test-build-input')!;
+    input.focus();
+    input.dispatchEvent(new Event('focusin'));
+    fixture.detectChanges();
+    const panelId = input.getAttribute('aria-controls')!;
+    const options = Array.from(
+      document
+        .getElementById(panelId)!
+        .querySelectorAll<HTMLElement>('[data-testid="drive-file-option"]')
+    );
+    expect(options.length).toBe(1);
+    options[0].click();
+    fixture.detectChanges();
+    expect(host.value()).toBe('id-other');
+    expect(query(el, 'test-build-override-cue')).not.toBeNull();
+    expect(input.value).toBe('android-sts-16-arm64.zip');
+  });
+
+  it('refreshes a restored Drive ID when its filename arrives without changing the submitted value', () => {
+    const files = new Subject<IDriveFile[]>();
+    const {fixture, host, el} = setup(
+      s => s.listDrive.and.returnValue(files),
+      h => {
+        h.presetId.set('p-sts');
+        h.preResolved.set(driveResolution());
+        h.value.set('id-other');
+      }
+    );
+    const input = query<HTMLInputElement>(el, 'test-build-input')!;
+    expect(input.value).toBe('id-other');
+    expect(host.latestState()?.displayName).toBeUndefined();
+
+    files.next([{id: 'id-other', name: 'archive.zip'}]);
+    files.complete();
+    fixture.detectChanges();
+    expect(input.value).toBe('archive.zip');
+    expect(host.latestState()?.displayName).toBe('archive.zip');
+    expect(host.latestState()?.value).toBe('id-other');
+    expect(host.emittedValues).toEqual([]);
+  });
+
+  it('allows manual Drive ID paste and inline Retry when listDrive fails', () => {
+    const {fixture, host, el} = setup(
+      s => {
+        s.resolvePresetTestBuilds.and.returnValue(of([driveResolution()]));
+        s.listDrive.and.returnValues(
+          throwError(() => new Error('drive down')),
+          of([{id: 'id-1', name: 'android-sts-17-arm64.zip'}])
+        );
+      },
+      h => h.presetId.set('p-sts')
+    );
+
+    expect(query(el, 'drive-suggestions-caption')?.textContent).toContain(
+      "Couldn't load STS archives from Drive."
+    );
+    typeInto(fixture, el, '1aBcDeFgHiJkLmNoP');
+    expect(host.value()).toBe('1aBcDeFgHiJkLmNoP');
+
+    query<HTMLButtonElement>(el, 'retry-drive-btn')!.click();
+    fixture.detectChanges();
+    expect(query(el, 'drive-suggestions-caption')?.textContent).toContain(
+      '1 STS archive available in Drive.'
+    );
+    // User's pasted Drive ID is preserved.
+    expect(host.value()).toBe('1aBcDeFgHiJkLmNoP');
   });
 
   it('preserves user input across loading and debounced osBuild re-resolution without blocking', fakeAsync(() => {

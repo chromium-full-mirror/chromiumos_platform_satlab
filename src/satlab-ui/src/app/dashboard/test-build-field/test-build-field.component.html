@@ -46,59 +46,195 @@
   </ng-template>
 
   <ng-template #nonAndroidTpl>
-    <div
-      *ngIf="isReadOnly(); else manualFieldTpl"
-      class="readonly-note flex items-start gap-2 rounded-lg text-xs"
-      data-testid="test-build-readonly"
-    >
-      <mat-icon class="field-icon shrink-0" aria-hidden="true">info</mat-icon>
-      <span class="min-w-0">{{ defaultHint() }}</span>
-    </div>
-
-    <ng-template #manualFieldTpl>
+    <ng-container *ngIf="driveInput() as drive; else fallbackOrReadOnlyTpl">
       <mat-form-field
-        *ngIf="allowManualFallback || resolution()?.allowOverride"
         appearance="outline"
         subscriptSizing="dynamic"
         class="w-full"
-        data-testid="test-build-manual-field"
+        data-testid="test-build-drive-field"
       >
         <mat-label>{{ label }}</mat-label>
         <input
-          #manualInput
+          #driveInput
+          #driveTrigger="matAutocompleteTrigger"
           matInput
           autocomplete="off"
           name="testBuild"
-          [value]="valueSig()"
-          (input)="onManualInput($event)"
+          [value]="driveInputText()"
+          (input)="onDriveInput($event)"
+          (keydown.enter)="onDriveEnterKey($event, driveTrigger)"
           [required]="isRequired()"
-          placeholder="Android build ID or Google Drive file ID"
+          [placeholder]="drivePlaceholder()"
+          [matAutocomplete]="driveAuto"
+          [matAutocompleteDisabled]="filteredDriveFiles().length === 0"
           data-testid="test-build-input"
         />
         <mat-spinner
-          *ngIf="ctrlState().loading"
+          *ngIf="ctrlState().loading || ctrlState().loadingDrive"
           matSuffix
           diameter="16"
           class="field-spinner mr-2"
-          aria-label="Resolving default test build"
-          data-testid="test-build-loading-spinner"
+          aria-label="Loading Drive archives"
+          data-testid="test-build-drive-spinner"
         ></mat-spinner>
+        <mat-autocomplete
+          #driveAuto="matAutocomplete"
+          class="dashboard-select-panel build-autocomplete-panel"
+          [displayWith]="displayDriveValue"
+          (optionSelected)="onDriveOptionSelected($event)"
+        >
+          <mat-option
+            *ngFor="let file of filteredDriveFiles(); trackBy: trackDriveFile"
+            [value]="file.id"
+            [title]="file.name"
+            data-testid="drive-file-option"
+          >
+            <span class="build-option-row">
+              <span class="build-option-id">{{ file.name }}</span>
+              <span
+                *ngIf="isDefaultDriveFile(file)"
+                class="build-cycle-tag"
+                data-testid="drive-default-tag"
+                >(Default)</span
+              >
+            </span>
+          </mat-option>
+        </mat-autocomplete>
 
         <mat-hint
-          *ngIf="isOverridden(); else manualDefaultHintTpl"
+          *ngIf="isOverridden(); else driveDefaultHintTpl"
           class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
           data-testid="test-build-override-cue"
         >
-          <ng-container
-            [ngTemplateOutlet]="overrideHintBodyTpl"
-          ></ng-container>
+          <ng-container [ngTemplateOutlet]="overrideHintBodyTpl"></ng-container>
         </mat-hint>
-        <ng-template #manualDefaultHintTpl>
-          <mat-hint data-testid="test-build-hint">{{
-            defaultHint()
-          }}</mat-hint>
+        <ng-template #driveDefaultHintTpl>
+          <mat-hint data-testid="test-build-hint">{{ defaultHint() }}</mat-hint>
         </ng-template>
       </mat-form-field>
+
+      <div
+        *ngIf="drive.pinnedVariants.length > 0"
+        class="pinned-variants flex min-w-0 flex-wrap items-center gap-1.5 px-4 text-xs"
+        data-testid="pinned-variants"
+      >
+        <span class="suggestions-caption">Recommended:</span>
+        <button
+          *ngFor="let variant of drive.pinnedVariants; trackBy: trackVariant"
+          type="button"
+          class="variant-chip cursor-pointer text-xs"
+          [class.variant-chip-selected]="isVariantSelected(variant)"
+          [attr.aria-pressed]="isVariantSelected(variant)"
+          [title]="variantLabel(variant)"
+          (click)="selectPinnedVariant(variant)"
+          data-testid="pinned-variant-btn"
+        >
+          <strong *ngIf="variant.arch">{{ variant.arch }}:</strong>
+          <span>{{ variantLabel(variant) }}</span>
+        </button>
+      </div>
+
+      <div
+        class="suggestions-meta flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 text-xs"
+        data-testid="drive-suggestions-meta"
+      >
+        <span
+          class="suggestions-caption min-w-0"
+          aria-live="polite"
+          data-testid="drive-suggestions-caption"
+        >
+          <ng-container *ngIf="ctrlState().loadingDrive; else driveReadyTpl">
+            Loading {{ driveTypeLabel() || 'test' }} archives from Drive...
+          </ng-container>
+          <ng-template #driveReadyTpl>
+            <ng-container *ngIf="ctrlState().driveError; else driveLoadedTpl">
+              Couldn't load {{ driveTypeLabel() || 'test' }} archives from
+              Drive. Paste a Drive file ID above.
+              <button
+                type="button"
+                class="field-link-btn ml-1 cursor-pointer text-xs font-medium"
+                (click)="retryDrive()"
+                data-testid="retry-drive-btn"
+              >
+                Retry
+              </button>
+            </ng-container>
+            <ng-template #driveLoadedTpl>
+              <ng-container
+                *ngIf="ctrlState().driveFiles.length > 0; else driveEmptyTpl"
+              >
+                {{ ctrlState().driveFiles.length }}
+                {{ driveTypeLabel() || 'test' }}
+                {{
+                  ctrlState().driveFiles.length === 1 ? 'archive' : 'archives'
+                }}
+                available in Drive.
+              </ng-container>
+              <ng-template #driveEmptyTpl>
+                No {{ driveTypeLabel() || 'test' }} archives found in Drive.
+                Paste a Drive file ID above.
+              </ng-template>
+            </ng-template>
+          </ng-template>
+        </span>
+      </div>
+    </ng-container>
+
+    <ng-template #fallbackOrReadOnlyTpl>
+      <div
+        *ngIf="isReadOnly(); else manualFieldTpl"
+        class="readonly-note flex items-start gap-2 rounded-lg text-xs"
+        data-testid="test-build-readonly"
+      >
+        <mat-icon class="field-icon shrink-0" aria-hidden="true">info</mat-icon>
+        <span class="min-w-0">{{ defaultHint() }}</span>
+      </div>
+
+      <ng-template #manualFieldTpl>
+        <mat-form-field
+          *ngIf="allowManualFallback || resolution()?.allowOverride"
+          appearance="outline"
+          subscriptSizing="dynamic"
+          class="w-full"
+          data-testid="test-build-manual-field"
+        >
+          <mat-label>{{ label }}</mat-label>
+          <input
+            #manualInput
+            matInput
+            autocomplete="off"
+            name="testBuild"
+            [value]="valueSig()"
+            (input)="onManualInput($event)"
+            [required]="isRequired()"
+            placeholder="Android build ID or Google Drive file ID"
+            data-testid="test-build-input"
+          />
+          <mat-spinner
+            *ngIf="ctrlState().loading"
+            matSuffix
+            diameter="16"
+            class="field-spinner mr-2"
+            aria-label="Resolving default test build"
+            data-testid="test-build-loading-spinner"
+          ></mat-spinner>
+
+          <mat-hint
+            *ngIf="isOverridden(); else manualDefaultHintTpl"
+            class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
+            data-testid="test-build-override-cue"
+          >
+            <ng-container
+              [ngTemplateOutlet]="overrideHintBodyTpl"
+            ></ng-container>
+          </mat-hint>
+          <ng-template #manualDefaultHintTpl>
+            <mat-hint data-testid="test-build-hint">{{
+              defaultHint()
+            }}</mat-hint>
+          </ng-template>
+        </mat-form-field>
+      </ng-template>
     </ng-template>
   </ng-template>
 
