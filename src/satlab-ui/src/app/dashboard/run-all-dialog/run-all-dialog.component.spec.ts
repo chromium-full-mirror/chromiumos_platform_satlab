@@ -1,5 +1,10 @@
 import {WritableSignal} from '@angular/core';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  fakeAsync,
+  TestBed,
+  tick,
+} from '@angular/core/testing';
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {By} from '@angular/platform-browser';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
@@ -9,12 +14,14 @@ import {IDut} from '../../models/dut';
 import {
   IAssignmentView,
   ILaunchAssignmentPresetsResult,
+  IPresetTestBuildResolution,
   IPresetView,
 } from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {SchedukeBuildLinkService} from '../../services/scheduke-build-link.service';
 import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
+import {TEST_BUILD_DEBOUNCE_MS} from '../test-build-field/test-build-helpers';
 import {ITechnicalDetailRow} from '../technical-details/technical-details-helpers';
 import {createHermeticBuildLinkResolver} from '../testing/hermetic-build-link-resolver';
 import {
@@ -153,7 +160,7 @@ function makeResult(
 
 /** Protected members of RunAllDialogComponent exercised by these tests. */
 interface IRunAllTestApi {
-  readonly isChoosable: boolean;
+  isChoosable(): boolean;
   osBuildRequired(): boolean;
   launchButtonLabel(): string;
   dialogTitle(): string;
@@ -171,7 +178,7 @@ interface IRunAllTestApi {
   readonly osBuildHint: string;
   readinessWarning(): string;
   technicalRows(): readonly ITechnicalDetailRow[];
-  readonly individualSkippedPresets: ReadonlyArray<{
+  individualSkippedPresets(): ReadonlyArray<{
     preset: IPresetView;
     reason: string;
   }>;
@@ -219,11 +226,17 @@ describe('RunAllDialogComponent', () => {
     );
     suggestionsSpy = jasmine.createSpyObj<PresetBuildSuggestionsService>(
       'PresetBuildSuggestionsService',
-      ['getAndroidBuildBranch', 'listBranches', 'listBuilds']
+      [
+        'getAndroidBuildBranch',
+        'listBranches',
+        'listBuilds',
+        'resolvePresetTestBuilds',
+      ]
     );
     suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
     suggestionsSpy.listBranches.and.returnValue(of([]));
     suggestionsSpy.listBuilds.and.returnValue(of([]));
+    suggestionsSpy.resolvePresetTestBuilds.and.returnValue(of([]));
     options.configureSuggestions?.(suggestionsSpy);
     dialogRefStub = {
       disableClose: false,
@@ -733,8 +746,8 @@ describe('RunAllDialogComponent', () => {
         availablePools: ['pool-main'],
       });
 
-      expect(api.individualSkippedPresets.length).toBe(1);
-      expect(api.individualSkippedPresets[0].reason).toBe(
+      expect(api.individualSkippedPresets().length).toBe(1);
+      expect(api.individualSkippedPresets()[0].reason).toBe(
         'Must be run individually'
       );
       api.toggleExcludedDetails();
@@ -2395,7 +2408,7 @@ describe('RunAllDialogComponent', () => {
     it('checks every runnable preset by default and names all of them in the launch', async () => {
       await createChoosable();
 
-      expect(api.isChoosable).toBeTrue();
+      expect(api.isChoosable()).toBeTrue();
       expect(presetCheckboxes().map(input => input.checked)).toEqual([
         true,
         true,
@@ -2598,14 +2611,23 @@ describe('RunAllDialogComponent', () => {
       );
     });
 
-    it('shows a plain icon list without checkboxes or toggle for one runnable preset', async () => {
+    it('keeps selection mode when one preset is explicitly preselected', async () => {
       await createDialog({
         assignment: makeAssignment({presets: [makePreset()]}),
         availablePools: ['pool-main'],
         selectedPresetIds: ['p-cts'],
       });
+      expect(presetCheckboxes().length).toBe(1);
+      expect(masterBox()?.checked).toBeTrue();
+    });
 
-      expect(api.isChoosable).toBeFalse();
+    it('shows a plain icon for one runnable preset without preselection', async () => {
+      await createDialog({
+        assignment: makeAssignment({presets: [makePreset()]}),
+        availablePools: ['pool-main'],
+      });
+
+      expect(api.isChoosable()).toBeFalse();
       expect(presetCheckboxes().length).toBe(0);
       expect(masterBox()).toBeNull();
       expect(query('runnable-heading')?.textContent).toContain('(1)');
@@ -2620,7 +2642,7 @@ describe('RunAllDialogComponent', () => {
         availablePools: ['pool-main'],
       });
 
-      expect(api.isChoosable).toBeTrue();
+      expect(api.isChoosable()).toBeTrue();
       expect(presetCheckboxes().length).toBe(2);
       expect(masterBox()).not.toBeNull();
       expect(query('runnable-heading')?.textContent).toContain('(2 of 2)');
@@ -3258,5 +3280,484 @@ describe('RunAllDialogComponent', () => {
       // Reset leaves the suggestions closed (they would cover Launch).
       expect(shownBuildSuggestions()).toEqual([]);
     });
+  });
+
+  describe('batch test build resolution', () => {
+    const makeRes = (
+      presetId: string,
+      required: boolean,
+      source: IPresetTestBuildResolution['defaultBuild']['source'],
+      extra: Partial<IPresetTestBuildResolution['defaultBuild']> = {}
+    ): IPresetTestBuildResolution => ({
+      presetId,
+      suite: 'gts',
+      defaultBuild: {
+        source,
+        buildId: '',
+        displayName: '',
+        device: '',
+        branch: '',
+        ...extra,
+      },
+      required,
+      allowOverride: true,
+      warnings: [],
+      input: null,
+    });
+
+    function toggleRow(index: number): void {
+      el.querySelectorAll<HTMLInputElement>(
+        '[data-testid="runnable-preset-checkbox"] input'
+      )[index].click();
+      fixture.detectChanges();
+    }
+
+    function enterBuild(testId: string, value: string): void {
+      const input = query<HTMLInputElement>(testId)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    }
+
+    function expectRecoverableSingleChoice(): void {
+      expect(api.chosenPresets()).toEqual([]);
+      expect(submitBtn()?.disabled).toBeTrue();
+      expect(text('runnable-item')).toContain('CTS');
+      toggleRow(0);
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual(['p-cts']);
+      expect(query('runnable-preset-checkbox')).not.toBeNull();
+      expect(submitBtn()?.disabled).toBeFalse();
+    }
+
+    it('keeps the unchecked CTS row selectable after preselected STS is demoted', async () => {
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [makePreset(), makePreset({presetId: 'p-sts'})],
+          }),
+          selectedPresetIds: ['p-sts'],
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.returnValue(
+              of([makeRes('p-sts', true, 'PINNED_MULTI_ARCH')])
+            );
+          },
+        }
+      );
+
+      expectRecoverableSingleChoice();
+    });
+
+    it('keeps Reset reachable when an OS edit demotes the last provisioning row', fakeAsync(() => {
+      void createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset(),
+              makePreset({
+                presetId: 'p-x',
+                displayName: 'Other',
+                requiresOsBuild: false,
+              }),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s =>
+            s.resolvePresetTestBuilds.and.callFake(({osBuild}) =>
+              of([makeRes('p-cts', osBuild === '15999999', 'PINNED')])
+            ),
+        }
+      );
+      tick();
+      enterBuild('run-all-os-build-input', '15999999');
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+      expect(text('removed-presets')).toContain('CTS Core Suite');
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual(['p-x']);
+      query('run-all-os-build-reset-btn')!.click();
+      fixture.detectChanges();
+      toggleRow(0);
+      expect(query('removed-presets')).toBeNull();
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual([
+        'p-cts',
+        'p-x',
+      ]);
+      expect(api.osBuild()).toBe('15200215');
+    }));
+
+    it('keeps CTS unchecked and selectable after an OS edit demotes the chosen GTS', fakeAsync(() => {
+      void createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [makePreset(), makePreset({presetId: 'p-gts'})],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.callFake(({osBuild}) =>
+              of([makeRes('p-gts', osBuild !== '15200215', 'PINNED')])
+            );
+          },
+        }
+      );
+      tick();
+      toggleRow(0);
+      enterBuild('run-all-os-build-input', '15999999');
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+
+      expectRecoverableSingleChoice();
+    }));
+
+    it('resolves skip-provisioning GTS against the exact OS build sent on launch', fakeAsync(() => {
+      void createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset(),
+              makePreset({presetId: 'p-gts', requiresOsBuild: false}),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.callFake(({osBuild}) =>
+              of([
+                makeRes('p-gts', false, 'PINNED', {
+                  displayName:
+                    osBuild === '15999999'
+                      ? 'android-gts-13.zip'
+                      : 'android-gts-12.zip',
+                }),
+              ])
+            );
+          },
+        }
+      );
+      tick();
+      enterBuild('run-all-os-build-input', '15999999');
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+
+      toggleRow(0);
+      expect(query('run-all-os-build-input')).toBeNull();
+      expect(
+        suggestionsSpy.resolvePresetTestBuilds.calls.mostRecent().args[0]
+          .osBuild
+      ).toBe('');
+      dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
+      api.submit();
+      expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
+        jasmine.objectContaining({osBuild: '', presetIds: ['p-gts']})
+      );
+    }));
+
+    it('keeps rows and requires Retry when a promoted preset triggers a failed refresh', async () => {
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset({testBuild: 'REQUIRED'}),
+              makePreset({presetId: 'p-sts', requiresOsBuild: false}),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.returnValues(
+              of([makeRes('p-cts', false, 'PINNED')]),
+              throwError(() => new Error('refresh failed')),
+              of([makeRes('p-cts', false, 'PINNED')])
+            );
+          },
+        }
+      );
+      expect(api.osBuildRequired()).toBeTrue();
+      expect(api.canSubmit()).toBeFalse();
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(2);
+      query('retry-run-all-resolve-btn')!.click();
+      fixture.detectChanges();
+      expect(
+        suggestionsSpy.resolvePresetTestBuilds.calls
+          .allArgs()
+          .map(([args]) => args.osBuild)
+      ).toEqual(['', '15200215', '15200215']);
+      expect(api.canSubmit()).toBeTrue();
+    });
+
+    it('refreshes immediately for both master checkbox transitions', async () => {
+      await createDialog({
+        assignment: makeAssignment(),
+        availablePools: ['pool-main'],
+      });
+      api.toggleAllChosen();
+      api.toggleAllChosen();
+      expect(
+        suggestionsSpy.resolvePresetTestBuilds.calls
+          .allArgs()
+          .map(([args]) => args.osBuild)
+      ).toEqual(['15200215', '', '15200215']);
+    });
+
+    it('promotes pinned REQUIRED presets, demotes required OPTIONAL presets, and submits only runnable presets', async () => {
+      const cts = makePreset({
+        presetId: 'p-cts',
+        displayName: 'CTS',
+        testBuild: 'OPTIONAL',
+      });
+      const pinnedGts = makePreset({
+        presetId: 'p-gts-pin',
+        displayName: 'GTS Pinned',
+        requiresOsBuild: false,
+        testBuild: 'REQUIRED',
+      });
+      const unpinnedSts = makePreset({
+        presetId: 'p-sts',
+        displayName: 'STS',
+        testBuild: 'OPTIONAL',
+      });
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [cts, pinnedGts, unpinnedSts],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.returnValue(
+              of([
+                makeRes('p-cts', false, 'OS_BUILD', {buildId: '15200215'}),
+                makeRes('p-gts-pin', false, 'PINNED', {
+                  buildId: 'id-gts',
+                  displayName: 'android-gts-12.zip',
+                }),
+                makeRes('p-sts', true, 'PINNED_MULTI_ARCH'),
+              ])
+            );
+          },
+        }
+      );
+
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledOnceWith({
+        assignmentId: 'a-1',
+        osBuild: '15200215',
+      });
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual([
+        'p-cts',
+        'p-gts-pin',
+      ]);
+      expect(
+        api
+          .individualSkippedPresets()
+          .map(item => [item.preset.presetId, item.reason])
+      ).toEqual([['p-sts', 'Choose an architecture-specific test build']]);
+      dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
+      api.submit();
+      expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
+        jasmine.objectContaining({presetIds: ['p-cts', 'p-gts-pin']})
+      );
+    });
+
+    it('falls back to static classification on error and retries immediately, and debounces osBuild edits', fakeAsync(() => {
+      const cts = makePreset({
+        presetId: 'p-cts',
+        displayName: 'CTS',
+        testBuild: 'OPTIONAL',
+      });
+      const gts = makePreset({
+        presetId: 'p-gts',
+        displayName: 'GTS',
+        testBuild: 'REQUIRED',
+      });
+      dashboardSpy = jasmine.createSpyObj<PresetsDashboardService>(
+        'PresetsDashboardService',
+        ['launchAssignmentPresets']
+      );
+      suggestionsSpy = jasmine.createSpyObj<PresetBuildSuggestionsService>(
+        'PresetBuildSuggestionsService',
+        [
+          'getAndroidBuildBranch',
+          'listBranches',
+          'listBuilds',
+          'resolvePresetTestBuilds',
+          'listDrive',
+        ]
+      );
+      suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
+      suggestionsSpy.listBranches.and.returnValue(of([]));
+      suggestionsSpy.listBuilds.and.returnValue(of([]));
+      suggestionsSpy.listDrive.and.returnValue(of([]));
+      suggestionsSpy.resolvePresetTestBuilds.and.returnValues(
+        throwError(() => new Error('unavailable')),
+        of([
+          makeRes('p-cts', false, 'OS_BUILD'),
+          makeRes('p-gts', false, 'PINNED', {displayName: 'gts-1.zip'}),
+        ]),
+        of([
+          makeRes('p-cts', false, 'OS_BUILD'),
+          makeRes('p-gts', true, 'NONE'),
+        ])
+      );
+      TestBed.configureTestingModule({
+        imports: [RunAllDialogComponent, NoopAnimationsModule],
+        providers: [
+          provideRouter([]),
+          {
+            provide: MAT_DIALOG_DATA,
+            useValue: {
+              assignment: makeAssignment({presets: [cts, gts]}),
+              availablePools: ['pool-main'],
+            } as IRunAllDialogData,
+          },
+          {provide: PresetsDashboardService, useValue: dashboardSpy},
+          {provide: PresetBuildSuggestionsService, useValue: suggestionsSpy},
+          {
+            provide: SchedukeBuildLinkService,
+            useValue: createHermeticBuildLinkResolver(),
+          },
+        ],
+      });
+      fixture = TestBed.createComponent(RunAllDialogComponent);
+      api = fixture.componentInstance as unknown as IRunAllTestApi;
+      el = fixture.nativeElement as HTMLElement;
+      fixture.detectChanges();
+
+      // Error falls back to static classification (GTS stays skipped).
+      expect(query('run-all-resolve-error')).not.toBeNull();
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual(['p-cts']);
+
+      // Retry succeeds immediately and promotes GTS.
+      (query('retry-run-all-resolve-btn') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(query('run-all-resolve-error')).toBeNull();
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual([
+        'p-cts',
+        'p-gts',
+      ]);
+
+      // Editing OS build debounces 300ms and demotes GTS when pin is missing.
+      const osInput = query('run-all-os-build-input') as HTMLInputElement;
+      osInput.value = '15999999';
+      osInput.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      tick(TEST_BUILD_DEBOUNCE_MS - 1);
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(2);
+      tick(1);
+      fixture.detectChanges();
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(3);
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual(['p-cts']);
+    }));
+
+    it('cancels in-flight and debounced resolutions while submitting and allows re-resolution after launch error', fakeAsync(() => {
+      const cts = makePreset({
+        presetId: 'p-cts',
+        displayName: 'CTS',
+        testBuild: 'OPTIONAL',
+      });
+      const gts = makePreset({
+        presetId: 'p-gts',
+        displayName: 'GTS',
+        testBuild: 'REQUIRED',
+      });
+      const inFlightResolve$ = new Subject<IPresetTestBuildResolution[]>();
+      const launch1$ = new Subject<ILaunchAssignmentPresetsResult>();
+      const launch2$ = new Subject<ILaunchAssignmentPresetsResult>();
+      dashboardSpy = jasmine.createSpyObj<PresetsDashboardService>(
+        'PresetsDashboardService',
+        ['launchAssignmentPresets']
+      );
+      dashboardSpy.launchAssignmentPresets.and.returnValues(launch1$, launch2$);
+      suggestionsSpy = jasmine.createSpyObj<PresetBuildSuggestionsService>(
+        'PresetBuildSuggestionsService',
+        [
+          'getAndroidBuildBranch',
+          'listBranches',
+          'listBuilds',
+          'resolvePresetTestBuilds',
+          'listDrive',
+        ]
+      );
+      suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
+      suggestionsSpy.listBranches.and.returnValue(of([]));
+      suggestionsSpy.listBuilds.and.returnValue(of([]));
+      suggestionsSpy.listDrive.and.returnValue(of([]));
+      suggestionsSpy.resolvePresetTestBuilds.and.returnValues(
+        inFlightResolve$,
+        new Subject<IPresetTestBuildResolution[]>(),
+        of([
+          makeRes('p-cts', false, 'OS_BUILD'),
+          makeRes('p-gts', false, 'PINNED', {displayName: 'gts-2.zip'}),
+        ])
+      );
+      TestBed.configureTestingModule({
+        imports: [RunAllDialogComponent, NoopAnimationsModule],
+        providers: [
+          provideRouter([]),
+          {
+            provide: MAT_DIALOG_DATA,
+            useValue: {
+              assignment: makeAssignment({presets: [cts, gts]}),
+              availablePools: ['pool-main'],
+            } as IRunAllDialogData,
+          },
+          {provide: PresetsDashboardService, useValue: dashboardSpy},
+          {provide: PresetBuildSuggestionsService, useValue: suggestionsSpy},
+          {
+            provide: SchedukeBuildLinkService,
+            useValue: createHermeticBuildLinkResolver(),
+          },
+        ],
+      });
+      fixture = TestBed.createComponent(RunAllDialogComponent);
+      api = fixture.componentInstance as unknown as IRunAllTestApi;
+      el = fixture.nativeElement as HTMLElement;
+      fixture.detectChanges();
+
+      expect(inFlightResolve$.observed).toBeTrue();
+      // Submitting cancels the in-flight resolution; emitting does not mutate chosen presets.
+      api.submit();
+      fixture.detectChanges();
+      expect(inFlightResolve$.observed).toBeFalse();
+      inFlightResolve$.next([
+        makeRes('p-cts', false, 'OS_BUILD'),
+        makeRes('p-gts', false, 'PINNED'),
+      ]);
+      fixture.detectChanges();
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual(['p-cts']);
+
+      // After launch fails, user edits OS build and submits during the 300ms debounce.
+      launch1$.error(new Error('pool busy'));
+      // Recover the interrupted initial request without waiting for an edit.
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(2);
+      fixture.detectChanges();
+      const osInput = query('run-all-os-build-input') as HTMLInputElement;
+      osInput.value = '15999999';
+      osInput.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      api.submit();
+      fixture.detectChanges();
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+      // Debounced resolution was cancelled and did not fire while submitting.
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(2);
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual(['p-cts']);
+
+      // A failed launch also restarts an interrupted debounce.
+      launch2$.error(new Error('pool busy'));
+      fixture.detectChanges();
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(3);
+      expect(api.chosenPresets().map(p => p.presetId)).toEqual([
+        'p-cts',
+        'p-gts',
+      ]);
+    }));
   });
 });

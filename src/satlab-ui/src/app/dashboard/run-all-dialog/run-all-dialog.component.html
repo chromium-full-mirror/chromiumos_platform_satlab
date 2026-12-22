@@ -122,7 +122,7 @@
       <div class="px-4 py-3">
         <div class="flex min-h-[36px] items-center gap-1">
           <mat-checkbox
-            *ngIf="isChoosable"
+            *ngIf="isChoosable()"
             class="list-checkbox shrink-0"
             color="primary"
             [checked]="allChosen()"
@@ -144,17 +144,17 @@
         </div>
         <ul
           class="m-0 flex list-none flex-col p-0"
-          [ngClass]="isChoosable ? 'gap-0' : 'mt-2 gap-1.5'"
+          [ngClass]="isChoosable() ? 'gap-0' : 'mt-2 gap-1.5'"
           data-testid="runnable-list"
         >
           <li
-            *ngFor="let preset of runnablePresets"
+            *ngFor="let preset of runnablePresets()"
             class="flex items-center gap-2 text-[13px]"
-            [ngClass]="{'min-h-[36px]': isChoosable}"
+            [ngClass]="{'min-h-[36px]': isChoosable()}"
             data-testid="runnable-item"
           >
             <mat-checkbox
-              *ngIf="isChoosable; else runnableIconTpl"
+              *ngIf="isChoosable(); else runnableIconTpl"
               class="list-checkbox min-w-0 max-w-full"
               color="primary"
               [checked]="isChosen(preset)"
@@ -187,15 +187,58 @@
           </span>
         </ng-template>
         <div
+          *ngIf="resolvingTestBuilds()"
+          class="section-hint mt-2 inline-flex items-center gap-1.5 text-xs"
+          aria-live="polite"
+          data-testid="run-all-resolving"
+        >
+          <mat-spinner
+            diameter="12"
+            aria-label="Resolving default test builds"
+          ></mat-spinner>
+          <span>Resolving test builds...</span>
+        </div>
+        <div
+          *ngIf="!resolvingTestBuilds() && resolveTestBuildsError()"
+          class="section-hint mt-2 flex flex-wrap items-center gap-x-1.5 text-xs"
+          role="status"
+          data-testid="run-all-resolve-error"
+        >
+          <span>Couldn't resolve default test builds.{{
+            refreshingDefaults() ? ' Retry before launching.' : ''
+          }}</span>
+          <button
+            type="button"
+            class="link-btn cursor-pointer text-xs font-medium"
+            [disabled]="isSubmitting()"
+            (click)="retryResolveTestBuilds()"
+            data-testid="retry-run-all-resolve-btn"
+          >
+            Retry
+          </button>
+        </div>
+        <div
+          *ngIf="removedNames() as names"
+          class="warning-box mt-2 text-xs"
+          role="status"
+          data-testid="removed-presets"
+        >
+          No longer selected: {{ names }}. Review your selection before launching.
+        </div>
+        <div
           *ngIf="chosenPresets().length === 0"
           class="section-hint mt-2 text-xs"
           data-testid="run-all-none-chosen-hint"
         >
-          Select at least 1 preset to launch.
+          {{
+            runnablePresets().length === 0
+              ? 'No presets can be launched in bulk.'
+              : 'Select at least 1 preset to launch.'
+          }}
         </div>
       </div>
 
-      <ng-container *ngIf="hasExcludedPresets">
+      <ng-container *ngIf="hasExcludedPresets()">
         <div
           class="excluded-header flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5"
           data-testid="excluded-summary"
@@ -206,7 +249,7 @@
             <mat-icon class="icon-16 muted-icon shrink-0">info_outline</mat-icon>
             <span>Not included:</span>
             <strong class="excluded-counts font-medium tabular-nums">{{
-              excludedSummaryText
+              excludedSummaryText()
             }}</strong>
           </div>
           <button
@@ -230,15 +273,15 @@
           class="excluded-details flex flex-col gap-3 bg-white px-4 py-2.5 pb-3"
         >
           <div
-            *ngIf="individualSkippedPresets.length > 0"
+            *ngIf="individualSkippedPresets().length > 0"
             data-testid="skipped-list"
           >
             <div class="section-label mb-1.5 text-[13px] font-medium">
-              Run individually ({{ individualSkippedPresets.length }})
+              Run individually ({{ individualSkippedPresets().length }})
             </div>
             <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
               <li
-                *ngFor="let item of individualSkippedPresets"
+                *ngFor="let item of individualSkippedPresets()"
                 class="flex min-w-0 flex-col"
               >
                 <span class="result-title text-[13px] font-medium">{{
@@ -250,15 +293,15 @@
           </div>
 
           <div
-            *ngIf="unsupportedPresets.length > 0"
+            *ngIf="unsupportedPresets().length > 0"
             data-testid="unsupported-list"
           >
             <div class="section-label mb-1.5 text-[13px] font-medium">
-              Can't be launched here ({{ unsupportedPresets.length }})
+              Can't be launched here ({{ unsupportedPresets().length }})
             </div>
             <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
               <li
-                *ngFor="let item of unsupportedPresets"
+                *ngFor="let item of unsupportedPresets()"
                 class="flex min-w-0 flex-col"
               >
                 <span class="result-title text-[13px] font-medium">{{
@@ -347,17 +390,21 @@
 
       <app-build-autocomplete-field
         #osBuildField
-        *ngIf="osBuildRequired(); else runAllSkipProvisionTpl"
+        *ngIf="showOsBuild(); else runAllSkipProvisionTpl"
         label="OS build"
         inputName="osBuild"
         placeholder="e.g. 15200215"
         [value]="osBuild()"
-        (valueChange)="osBuild.set($event)"
-        [required]="true"
+        (valueChange)="onOsBuildChange($event)"
+        [required]="osBuildRequired()"
         [cycleBuild]="assignment.osBuild"
         [overridden]="isOsBuildOverridden()"
         (resetToCycle)="resetOsBuild()"
-        [defaultHint]="osBuildHint"
+        [defaultHint]="
+          osBuildRequired()
+            ? osBuildHint
+            : 'Only used if you reselect a preset that installs an OS.'
+        "
         [board]="assignment.board"
         [model]="assignment.model"
         [targets]="chosenOsTargets()"

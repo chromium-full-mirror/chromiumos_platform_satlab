@@ -3,6 +3,7 @@ import {
   getBulkSkipReason,
   getNonLaunchableReason,
   IAssignmentView,
+  IPresetTestBuildResolution,
   IPresetView,
   isBulkLaunchable,
 } from '../../models/presets';
@@ -105,25 +106,48 @@ export interface IClassifiedPresets {
   readonly unsupported: readonly ISkippedPresetItem[];
 }
 
-/** Sorts a checklist's presets into runnable, individual and unsupported. */
+/**
+ * Sorts a checklist's presets into runnable, individual and unsupported.
+ *
+ * When `resolutionsById` includes a preset's server-resolved `required` flag,
+ * it overrides the static `preset.testBuild === 'REQUIRED'` gate (while
+ * LabQual, single-DUT, and non-launchable rules remain unchanged).
+ */
 export function classifyAssignmentPresets(
   assignment: IAssignmentView,
-  presetsById: Map<string, IPresetView>
+  presetsById: Map<string, IPresetView>,
+  resolutionsById?: ReadonlyMap<string, IPresetTestBuildResolution>
 ): IClassifiedPresets {
   const runnable: IPresetView[] = [];
   const individualSkipped: ISkippedPresetItem[] = [];
   const unsupported: ISkippedPresetItem[] = [];
   for (const preset of assignment.presets) {
     presetsById.set(preset.presetId, preset);
-    if (isBulkLaunchable(preset)) {
-      runnable.push(preset);
-    } else if (!preset.launchable) {
+    if (!preset.launchable) {
       unsupported.push({preset, reason: getNonLaunchableReason(assignment)});
-    } else {
+      continue;
+    }
+    if (preset.tab === 'LABQUAL' || preset.singleDut) {
       individualSkipped.push({
         preset,
         reason: getBulkSkipReason(preset) ?? 'Must be run individually',
       });
+      continue;
+    }
+    const resolution = resolutionsById?.get(preset.presetId);
+    const needsIndividualInput = resolution
+      ? resolution.required
+      : !isBulkLaunchable(preset);
+    if (needsIndividualInput) {
+      individualSkipped.push({
+        preset,
+        reason:
+          resolution?.defaultBuild.source === 'PINNED_MULTI_ARCH'
+            ? 'Choose an architecture-specific test build'
+            : getBulkSkipReason(preset) ?? 'Requires a test build ID',
+      });
+    } else {
+      runnable.push(preset);
     }
   }
   return {runnable, individualSkipped, unsupported};

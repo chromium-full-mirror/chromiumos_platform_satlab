@@ -1,5 +1,6 @@
 import {
   IAssignmentView,
+  IPresetTestBuildResolution,
   IPresetView,
   NOT_LAUNCHABLE_REASON,
 } from '../../models/presets';
@@ -707,5 +708,77 @@ describe('run-all-helpers', () => {
         }
       });
     });
+  });
+
+  it('overrides static testBuild requirement using server resolutions while keeping LabQual/singleDut/unsupported fixed', () => {
+    const assignment: IAssignmentView = {
+      assignmentId: 'a-1',
+      displayName: 'DVT',
+      state: 'ACTIVE',
+      board: 'brya',
+      model: 'vell',
+      cycle: 1,
+      osBuild: '15200215',
+      presets: [
+        makePreset({presetId: 'p-pinned', testBuild: 'REQUIRED'}),
+        makePreset({presetId: 'p-locked', testBuild: 'REQUIRED'}),
+        makePreset({presetId: 'p-unpinned-gts', testBuild: 'OPTIONAL'}),
+        makePreset({presetId: 'p-sts', testBuild: 'OPTIONAL'}),
+        makePreset({presetId: 'p-labqual', tab: 'LABQUAL'}),
+        makePreset({presetId: 'p-single', singleDut: true}),
+        makePreset({presetId: 'p-off', launchable: false}),
+      ],
+    };
+    const res = (
+      presetId: string,
+      required: boolean,
+      source: IPresetTestBuildResolution['defaultBuild']['source'] = 'NONE'
+    ): IPresetTestBuildResolution => ({
+      presetId,
+      suite: 'gts',
+      defaultBuild: {
+        source,
+        buildId: '',
+        displayName: '',
+        device: '',
+        branch: '',
+      },
+      required,
+      allowOverride: true,
+      warnings: [],
+      input: null,
+    });
+    const map = new Map<string, IPresetTestBuildResolution>([
+      ['p-pinned', res('p-pinned', false, 'PINNED')],
+      [
+        'p-locked',
+        {
+          ...res('p-locked', true),
+          allowOverride: false,
+          input: {kind: 'drive_archive', driveType: 'gts', pinnedVariants: []},
+        },
+      ],
+      ['p-unpinned-gts', res('p-unpinned-gts', true, 'NONE')],
+      ['p-sts', res('p-sts', true, 'PINNED_MULTI_ARCH')],
+      ['p-labqual', res('p-labqual', false, 'PINNED')],
+    ]);
+
+    const classified = classifyAssignmentPresets(assignment, new Map(), map);
+    expect(classified.runnable.map(p => p.presetId)).toEqual(['p-pinned']);
+    expect(
+      classified.individualSkipped.map(item => [
+        item.preset.presetId,
+        item.reason,
+      ])
+    ).toEqual([
+      ['p-locked', 'Requires a test build ID'],
+      ['p-unpinned-gts', 'Requires a test build ID'],
+      ['p-sts', 'Choose an architecture-specific test build'],
+      ['p-labqual', 'LabQual needs DUTs selected individually'],
+      ['p-single', 'Runs on a single selected DUT'],
+    ]);
+    expect(classified.unsupported.map(item => item.preset.presetId)).toEqual([
+      'p-off',
+    ]);
   });
 });

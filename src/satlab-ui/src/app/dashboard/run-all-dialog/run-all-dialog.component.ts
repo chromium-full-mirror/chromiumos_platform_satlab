@@ -26,14 +26,29 @@ import {MatInputModule} from '@angular/material/input';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatSelectModule} from '@angular/material/select';
 import {RouterModule} from '@angular/router';
-import {finalize} from 'rxjs';
+import {
+  catchError,
+  defer,
+  EMPTY,
+  finalize,
+  map,
+  Observable,
+  of,
+  Subject,
+  switchMap,
+  tap,
+  timer,
+} from 'rxjs';
 import {IDut} from '../../models/dut';
 import {
   formatDeviceKey,
   IAssignmentView,
   ILaunchAssignmentPresetsResult,
+  IPresetTestBuildResolution,
   IPresetView,
+  trimText,
 } from '../../models/presets';
+import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
 import {collectUniqueOsTargets} from '../build-autocomplete-field/build-autocomplete-helpers';
@@ -49,12 +64,14 @@ import {
 } from '../dialog-helpers';
 import {TechnicalDetailsComponent} from '../technical-details/technical-details.component';
 import {buildRunAllDetails} from '../technical-details/technical-details-helpers';
+import {TEST_BUILD_DEBOUNCE_MS} from '../test-build-field/test-build-helpers';
 import {
   classifyAssignmentPresets,
   countExcludedPresets,
   EXCLUDED_COUNT_LABELS,
   formatExcludedSummary,
   formatFailureParts,
+  IClassifiedPresets,
   IExcludedCounts,
   IFailureDisplayParts,
   ISkippedPresetItem,
@@ -99,10 +116,29 @@ export class RunAllDialogComponent implements OnDestroy {
 
   private readonly destroyRef = inject(DestroyRef);
   private readonly dashboardService = inject(PresetsDashboardService);
+  private readonly suggestionsService = inject(PresetBuildSuggestionsService);
   private readonly dialogRef = inject(MatDialogRef<RunAllDialogComponent>, {
     optional: true,
   });
   private destroyed = false;
+  private readonly hasResolvablePresets: boolean;
+  private readonly hasExplicitPreselection: boolean;
+  private readonly initialPreselectedIds: ReadonlySet<string>;
+  private readonly excludedFromAutoSelection = new Set<string>();
+  private readonly selectionModeLatched = signal(false);
+  private readonly resolveRequests$ = new Subject<{
+    readonly osBuild: string;
+    readonly immediate: boolean;
+  } | null>();
+  private lastResolvedOsBuild: string | null = null;
+  private readonly pendingResolution = signal(false);
+  // Initial resolution remains non-blocking. Once a partner has seen a
+  // default, never let them launch against a stale badge while refreshing.
+  protected readonly refreshingDefaults = computed(
+    () =>
+      (this.pendingResolution() || this.resolveTestBuildsError()) &&
+      this.resolutionsById().size > 0
+  );
 
   protected readonly assignment: IAssignmentView;
   protected readonly availablePools: readonly string[];
@@ -113,19 +149,45 @@ export class RunAllDialogComponent implements OnDestroy {
   protected readonly dutsListUnavailable: boolean;
   protected readonly deviceLabel: string;
   protected readonly osBuildHint: string;
-  protected readonly runnablePresets: readonly IPresetView[];
-  protected readonly individualSkippedPresets: readonly ISkippedPresetItem[];
-  protected readonly unsupportedPresets: readonly ISkippedPresetItem[];
-  protected readonly hasExcludedPresets: boolean;
   protected readonly excludedLabels = EXCLUDED_COUNT_LABELS;
-  protected readonly excludedSummaryText: string;
-  /**
-   * Whether runnable presets can be individually chosen (2 or more). The card
-   * only offers Run all with 2 or more eligible presets, so the single-preset
-   * layout is a defensive fallback for direct or future callers.
-   */
-  protected readonly isChoosable: boolean;
   private readonly presetsById = new Map<string, IPresetView>();
+  protected readonly resolutionsById = signal<
+    ReadonlyMap<string, IPresetTestBuildResolution>
+  >(new Map());
+  protected readonly resolvingTestBuilds = signal<boolean>(false);
+  protected readonly resolveTestBuildsError = signal<boolean>(false);
+
+  private readonly classified = computed<IClassifiedPresets>(() =>
+    classifyAssignmentPresets(
+      this.assignment,
+      new Map(),
+      this.resolutionsById()
+    )
+  );
+  protected readonly runnablePresets = computed<readonly IPresetView[]>(
+    () => this.classified().runnable
+  );
+  protected readonly individualSkippedPresets = computed<
+    readonly ISkippedPresetItem[]
+  >(() => this.classified().individualSkipped);
+  protected readonly unsupportedPresets = computed<
+    readonly ISkippedPresetItem[]
+  >(() => this.classified().unsupported);
+  protected readonly hasExcludedPresets = computed<boolean>(
+    () =>
+      this.individualSkippedPresets().length > 0 ||
+      this.unsupportedPresets().length > 0
+  );
+  protected readonly excludedSummaryText = computed<string>(() =>
+    formatExcludedSummary(
+      this.individualSkippedPresets().length,
+      this.unsupportedPresets().length
+    )
+  );
+  // Keep checkboxes after demotion, even once the last row is checked again.
+  protected readonly isChoosable = computed(
+    () => this.runnablePresets().length > 0 && this.selectionModeLatched()
+  );
 
   protected readonly selectedPool = signal<string>('');
   protected readonly osBuild = signal<string>('');
@@ -150,11 +212,11 @@ export class RunAllDialogComponent implements OnDestroy {
   /** Chosen runnable presets, in checklist order. */
   protected readonly chosenPresets = computed<readonly IPresetView[]>(() => {
     const chosen = this.chosenPresetIds();
-    return this.runnablePresets.filter(preset => chosen.has(preset.presetId));
+    return this.runnablePresets().filter(preset => chosen.has(preset.presetId));
   });
 
   protected readonly allChosen = computed<boolean>(
-    () => this.chosenPresets().length === this.runnablePresets.length
+    () => this.chosenPresets().length === this.runnablePresets().length
   );
 
   protected readonly someChosen = computed<boolean>(
@@ -179,25 +241,37 @@ export class RunAllDialogComponent implements OnDestroy {
   /** Presets the finished launch left out, by reason. */
   protected readonly resultExcludedCounts = computed<IExcludedCounts>(() =>
     countExcludedPresets(
-      {
-        runnable: this.runnablePresets,
-        individualSkipped: this.individualSkippedPresets,
-        unsupported: this.unsupportedPresets,
-      },
+      this.classified(),
       this.chosenPresetIds(),
       this.result()?.skippedPresetIds ?? []
     )
   );
 
   protected readonly runnableCountText = computed<string>(() =>
-    this.isChoosable
-      ? `${this.chosenPresets().length} of ${this.runnablePresets.length}`
-      : String(this.runnablePresets.length)
+    this.isChoosable()
+      ? `${this.chosenPresets().length} of ${this.runnablePresets().length}`
+      : String(this.runnablePresets().length)
   );
 
   /** True when at least one chosen preset provisions an OS. */
   protected readonly osBuildRequired = computed<boolean>(() =>
     this.chosenPresets().some(preset => preset.requiresOsBuild)
+  );
+
+  private readonly demoted = signal<readonly IPresetView[]>([]);
+  protected readonly removedNames = computed(() =>
+    this.demoted()
+      .map(p => p.displayName)
+      .join(', ')
+  );
+  // Keep Reset reachable even if the edit removed the last provisioning row.
+  // Skip-provisioning launches must still use an empty OS build.
+  protected readonly showOsBuild = computed(
+    () => this.osBuildRequired() || this.demoted().some(p => p.requiresOsBuild)
+  );
+
+  private readonly effectiveOsBuild = computed(() =>
+    this.osBuildRequired() ? this.osBuild().trim() : ''
   );
 
   /** Unique sorted OS build targets across chosen OS-provisioning presets. */
@@ -234,13 +308,14 @@ export class RunAllDialogComponent implements OnDestroy {
 
   protected readonly isOsBuildOverridden = computed<boolean>(
     () =>
-      this.osBuildRequired() &&
+      this.showOsBuild() &&
       isOsBuildOverride(this.osBuild(), this.assignment.osBuild)
   );
 
   protected readonly canSubmit = computed<boolean>(() => {
     if (
       this.isSubmitting() ||
+      this.refreshingDefaults() ||
       this.result() !== null ||
       this.chosenPresets().length === 0
     ) {
@@ -277,31 +352,50 @@ export class RunAllDialogComponent implements OnDestroy {
     this.osBuildHint = formatOsBuildHint(this.assignment.osBuild);
     this.requiresSupplementalConfirm.set(this.assignment.state === 'COMPLETED');
 
-    const {runnable, individualSkipped, unsupported} =
-      classifyAssignmentPresets(this.assignment, this.presetsById);
-    this.runnablePresets = runnable;
-    this.isChoosable = runnable.length >= 2;
+    for (const preset of this.assignment.presets) {
+      this.presetsById.set(preset.presetId, preset);
+    }
+    const runnable = this.runnablePresets();
     const runnableIds = runnable.map(preset => preset.presetId);
     const preselected = new Set(data.selectedPresetIds ?? []);
+    this.initialPreselectedIds = preselected;
+    this.hasExplicitPreselection = preselected.size > 0;
+    this.selectionModeLatched.set(
+      runnable.length >= 2 || this.hasExplicitPreselection
+    );
     const initialIds = runnableIds.filter(id => preselected.has(id));
     this.chosenPresetIds.set(
       new Set(initialIds.length > 0 ? initialIds : runnableIds)
     );
-    this.individualSkippedPresets = individualSkipped;
-    this.unsupportedPresets = unsupported;
-    this.hasExcludedPresets =
-      individualSkipped.length > 0 || unsupported.length > 0;
-    this.excludedSummaryText = formatExcludedSummary(
-      individualSkipped.length,
-      unsupported.length
-    );
 
-    if (runnable.some(preset => preset.requiresOsBuild)) {
+    const resolvable = this.assignment.presets.filter(
+      preset =>
+        preset.launchable && preset.tab !== 'LABQUAL' && !preset.singleDut
+    );
+    if (resolvable.some(preset => preset.requiresOsBuild)) {
       this.osBuild.set((this.assignment.osBuild ?? '').trim());
     }
     if (this.availablePools.length === 1) {
       this.selectedPool.set(this.availablePools[0]);
     }
+
+    this.hasResolvablePresets =
+      Boolean(trimText(this.assignment.assignmentId)) && resolvable.length > 0;
+    this.resolveRequests$
+      .pipe(
+        switchMap(req => {
+          if (!req) {
+            return EMPTY;
+          }
+          const trigger$ = req.immediate
+            ? of(req.osBuild)
+            : timer(TEST_BUILD_DEBOUNCE_MS).pipe(map(() => req.osBuild));
+          return trigger$.pipe(switchMap(build => this.loadResolutions(build)));
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe();
+    this.requestTestBuildResolution(true);
   }
 
   protected poolOptionLabel(pool: string): string {
@@ -320,23 +414,47 @@ export class RunAllDialogComponent implements OnDestroy {
     return this.chosenPresetIds().has(preset.presetId);
   }
 
+  private setChosen(ids: ReadonlySet<string>): void {
+    this.chosenPresetIds.set(ids);
+    this.demoted.update(rows => rows.filter(p => !ids.has(p.presetId)));
+  }
+
   protected toggleChosen(preset: IPresetView): void {
     const next = new Set(this.chosenPresetIds());
     if (!next.delete(preset.presetId)) {
       next.add(preset.presetId);
+      this.excludedFromAutoSelection.delete(preset.presetId);
+    } else {
+      this.excludedFromAutoSelection.add(preset.presetId);
     }
-    this.chosenPresetIds.set(next);
+    this.setChosen(next);
+    this.requestTestBuildResolution(true);
   }
 
   /** Selects every runnable preset, or clears all when all are chosen. */
   protected toggleAllChosen(): void {
-    this.chosenPresetIds.set(
-      new Set(
-        this.allChosen()
-          ? []
-          : this.runnablePresets.map(preset => preset.presetId)
-      )
-    );
+    const runnable = this.runnablePresets();
+    if (this.allChosen()) {
+      for (const preset of runnable) {
+        this.excludedFromAutoSelection.add(preset.presetId);
+      }
+      this.setChosen(new Set());
+    } else {
+      for (const preset of runnable) {
+        this.excludedFromAutoSelection.delete(preset.presetId);
+      }
+      this.setChosen(new Set(runnable.map(preset => preset.presetId)));
+    }
+    this.requestTestBuildResolution(true);
+  }
+
+  protected onOsBuildChange(next: string): void {
+    this.osBuild.set(next);
+    this.requestTestBuildResolution(false);
+  }
+
+  protected retryResolveTestBuilds(): void {
+    this.requestTestBuildResolution(true, true);
   }
 
   protected toggleExcludedDetails(): void {
@@ -348,7 +466,9 @@ export class RunAllDialogComponent implements OnDestroy {
   }
 
   protected resetOsBuild(): void {
-    this.osBuild.set((this.assignment.osBuild ?? '').trim());
+    const next = (this.assignment.osBuild ?? '').trim();
+    this.osBuild.set(next);
+    this.requestTestBuildResolution(false);
     this.osBuildField?.focusInputQuietly();
   }
 
@@ -357,6 +477,8 @@ export class RunAllDialogComponent implements OnDestroy {
       return;
     }
     this.isSubmitting.set(true);
+    const resumeResolution = this.pendingResolution();
+    this.cancelPendingResolution();
     this.errorMessage.set('');
     this.errorDetail.set('');
     this.setDisableClose(true);
@@ -364,7 +486,7 @@ export class RunAllDialogComponent implements OnDestroy {
 
     // Always send the OS build the user saw (when required) so a server-side
     // cycle refresh cannot silently launch a different build.
-    const osBuild = this.osBuildRequired() ? this.osBuild().trim() : '';
+    const osBuild = this.effectiveOsBuild();
     // Always name the presets the user confirmed, even when every box is
     // checked, so a newer server-side checklist cannot launch a different set.
     const presetIds = this.chosenPresets().map(preset => preset.presetId);
@@ -384,6 +506,9 @@ export class RunAllDialogComponent implements OnDestroy {
         finalize(() => {
           this.isSubmitting.set(false);
           this.setDisableClose(false);
+          if (resumeResolution && !this.destroyed && !this.result()) {
+            this.requestTestBuildResolution(true);
+          }
         }),
         takeUntilDestroyed(this.destroyRef)
       )
@@ -397,6 +522,7 @@ export class RunAllDialogComponent implements OnDestroy {
   }
 
   private handleSubmitError(err: unknown): void {
+    this.lastResolvedOsBuild = null;
     const resolved = resolveLaunchError(
       err,
       this.requiresSupplementalConfirm(),
@@ -417,6 +543,107 @@ export class RunAllDialogComponent implements OnDestroy {
         this.dialogTitleEl?.nativeElement.focus();
       }
     });
+  }
+
+  private isResolutionFrozen(): boolean {
+    return this.result() !== null || this.isSubmitting();
+  }
+
+  private cancelPendingResolution(): void {
+    if (this.pendingResolution()) {
+      this.lastResolvedOsBuild = null;
+      this.pendingResolution.set(false);
+    }
+    this.resolveRequests$.next(null);
+  }
+
+  private requestTestBuildResolution(immediate: boolean, force = false): void {
+    if (!this.hasResolvablePresets || this.isResolutionFrozen()) {
+      return;
+    }
+    const osBuild = this.effectiveOsBuild();
+    if (!force && osBuild === this.lastResolvedOsBuild) {
+      return;
+    }
+    this.lastResolvedOsBuild = osBuild;
+    this.pendingResolution.set(true);
+    this.resolveRequests$.next({osBuild, immediate});
+  }
+
+  private loadResolutions(osBuild: string): Observable<void> {
+    return defer(() => {
+      if (this.isResolutionFrozen()) {
+        return EMPTY;
+      }
+      this.resolvingTestBuilds.set(true);
+      this.resolveTestBuildsError.set(false);
+      return this.suggestionsService
+        .resolvePresetTestBuilds({
+          assignmentId: this.assignment.assignmentId,
+          osBuild,
+        })
+        .pipe(
+          tap(items => this.applyResolutions(items)),
+          catchError(() => {
+            // A failed refresh says nothing about eligibility or overrides.
+            this.pendingResolution.set(false);
+            this.resolveTestBuildsError.set(true);
+            return EMPTY;
+          }),
+          finalize(() => this.resolvingTestBuilds.set(false)),
+          map(() => undefined)
+        );
+    });
+  }
+
+  private applyResolutions(items: readonly IPresetTestBuildResolution[]): void {
+    this.pendingResolution.set(false);
+    if (this.isResolutionFrozen()) {
+      return;
+    }
+    this.resolveTestBuildsError.set(false);
+    if (items.length === 0 && this.resolutionsById().size === 0) {
+      return;
+    }
+    const prevRunnableIds = new Set(
+      this.runnablePresets().map(preset => preset.presetId)
+    );
+    const nextMap = new Map<string, IPresetTestBuildResolution>();
+    for (const item of items) {
+      nextMap.set(item.presetId, item);
+    }
+    const previousChoices = this.chosenPresets();
+    this.resolutionsById.set(nextMap);
+    const eligible = new Set(this.runnablePresets().map(p => p.presetId));
+    const removed = previousChoices.filter(p => !eligible.has(p.presetId));
+    if (removed.length) {
+      this.demoted.update(rows => [...rows, ...removed]);
+    }
+    // A demoted OS preset may be runnable again on the assignment build.
+    // Do not auto-select it and bounce between that and the edited build.
+    if (!this.osBuildRequired()) {
+      for (const preset of previousChoices) {
+        if (preset.requiresOsBuild) {
+          this.excludedFromAutoSelection.add(preset.presetId);
+        }
+      }
+    }
+    const promoted = this.runnablePresets().filter(
+      preset =>
+        !prevRunnableIds.has(preset.presetId) &&
+        !this.excludedFromAutoSelection.has(preset.presetId) &&
+        (!this.hasExplicitPreselection ||
+          this.initialPreselectedIds.has(preset.presetId))
+    );
+    const chosen = new Set(this.chosenPresets().map(p => p.presetId));
+    for (const preset of promoted) {
+      chosen.add(preset.presetId);
+    }
+    this.setChosen(chosen);
+    if (this.runnablePresets().length >= 2 || chosen.size === 0) {
+      this.selectionModeLatched.set(true);
+    }
+    this.requestTestBuildResolution(true);
   }
 
   private setDisableClose(disabled: boolean): void {
