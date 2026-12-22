@@ -25,7 +25,7 @@ export interface ITestBuildFieldState {
   readonly required: boolean;
   /** True when the current value satisfies `required` (`!required || value !== ''`). */
   readonly isValid: boolean;
-  /** True while a `ResolvePresetTestBuilds` RPC is in flight. */
+  /** True while waiting for the debounce or the resolution RPC. */
   readonly loading: boolean;
   /** Latest server resolution for this preset, or `null` before load / on error. */
   readonly resolution: IPresetTestBuildResolution | null;
