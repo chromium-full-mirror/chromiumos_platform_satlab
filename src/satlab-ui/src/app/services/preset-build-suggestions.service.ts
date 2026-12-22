@@ -1,12 +1,21 @@
 import {Injectable} from '@angular/core';
 import {getRPCHost} from 'app/utils/misc';
 import {Observable, of} from 'rxjs';
+import {
+  IDriveFile,
+  IPresetTestBuildInput,
+  IPresetTestBuildResolution,
+  IResolvePresetTestBuildsParams,
+  trimText,
+} from '../models/presets';
 import {SatlabRpcServiceClient} from './SatlabrpcServiceClientPb';
-import {deadlineMetadata} from './satlab-rpc.service';
+import {toDriveFile} from './presets-proto-mapper';
+import {deadlineMetadata, SatlabRpcService} from './satlab-rpc.service';
 import {
   GetAndroidBuildBranchRequest,
   ListAndroidBranchesRequest,
   ListAndroidBuildsRequest,
+  ListDriveRequest,
 } from './satlabrpc_pb';
 import {
   evictCacheIfFull,
@@ -67,13 +76,63 @@ export function dedupePreservingOrder(
   return result;
 }
 
+function normalizeDriveFiles(files: readonly IDriveFile[]): IDriveFile[] {
+  const seen = new Set<string>();
+  const result: IDriveFile[] = [];
+  for (const file of files) {
+    const id = trimText(file.id);
+    const name = trimText(file.name);
+    if (!id || !name || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    result.push({id, name});
+  }
+  return result;
+}
+
+function clonePresetTestBuildInput(
+  input: IPresetTestBuildInput | null
+): IPresetTestBuildInput | null {
+  if (!input) {
+    return null;
+  }
+  if (input.kind === 'android_build') {
+    return {
+      kind: 'android_build',
+      targets: [...input.targets],
+      branchLookupTargets: [...input.branchLookupTargets],
+      defaultBranch: input.defaultBranch,
+      branchLocked: input.branchLocked,
+    };
+  }
+  return {
+    kind: 'drive_archive',
+    driveType: input.driveType,
+    pinnedVariants: input.pinnedVariants.map(variant => ({...variant})),
+  };
+}
+
+function clonePresetTestBuildResolution(
+  item: IPresetTestBuildResolution
+): IPresetTestBuildResolution {
+  return {
+    presetId: item.presetId,
+    suite: item.suite,
+    defaultBuild: {...item.defaultBuild},
+    required: item.required,
+    allowOverride: item.allowOverride,
+    warnings: [...item.warnings],
+    input: clonePresetTestBuildInput(item.input),
+  };
+}
+
 /**
  * Focused, non-blocking suggestion lookup service for dashboard launch dialogs.
  *
- * Wraps `GetAndroidBuildBranch`, `ListAndroidBranches`, and `ListAndroidBuilds`
- * with fixed 15-second gRPC-Web deadlines and bounded 5-minute TTL caches so
- * slow upstream Android Build API calls never hang dialog interactions and
- * repeated dialog opens reuse recent lookups.
+ * Default resolution uses the 60-second ResolvePresetTestBuilds deadline;
+ * build suggestions and Drive listings use 15 seconds. Bounded 5-minute
+ * TTL caches let repeated dialog opens reuse recent lookups.
  */
 @Injectable({
   providedIn: 'root',
@@ -83,16 +142,26 @@ export class PresetBuildSuggestionsService {
   private readonly branchByBuildCache = new Map<string, ICachedEntry<string>>();
   private readonly branchesCache = new Map<string, ICachedEntry<string[]>>();
   private readonly buildsCache = new Map<string, ICachedEntry<string[]>>();
+  private readonly resolvedTestBuildsCache = new Map<
+    string,
+    ICachedEntry<IPresetTestBuildResolution[]>
+  >();
+  private readonly driveFilesCache = new Map<
+    string,
+    ICachedEntry<IDriveFile[]>
+  >();
 
-  constructor() {
+  constructor(private readonly rpcService: SatlabRpcService) {
     this.client = new SatlabRpcServiceClient(getRPCHost());
   }
 
-  /** Clears all cached branch and build suggestion lookups. */
+  /** Clears all cached branch, build, resolution, and Drive lookups. */
   clearCache(): void {
     this.branchByBuildCache.clear();
     this.branchesCache.clear();
     this.buildsCache.clear();
+    this.resolvedTestBuildsCache.clear();
+    this.driveFilesCache.clear();
   }
 
   /**
@@ -190,6 +259,67 @@ export class PresetBuildSuggestionsService {
           );
       },
       clone: items => [...items],
+    });
+  }
+
+  /**
+   * Resolves effective default test builds, requirement state, and picker
+   * configuration for presets of an assignment against `params.osBuild`.
+   *
+   * Responses containing non-blocking warnings and RPC errors are never cached
+   * so inline retries re-query the server.
+   */
+  resolvePresetTestBuilds(
+    params: IResolvePresetTestBuildsParams
+  ): Observable<IPresetTestBuildResolution[]> {
+    const assignmentId = trimText(params.assignmentId);
+    if (!assignmentId) {
+      return of([]);
+    }
+    const hasExplicitPresetIds =
+      params.presetIds !== undefined && params.presetIds.length > 0;
+    const normalizedPresetIds = normalizeUniqueSorted(params.presetIds ?? []);
+    if (hasExplicitPresetIds && normalizedPresetIds.length === 0) {
+      return of([]);
+    }
+    const osBuild = trimText(params.osBuild);
+    const key = JSON.stringify([assignmentId, osBuild, normalizedPresetIds]);
+    return getCachedObservable({
+      cache: this.resolvedTestBuildsCache,
+      key,
+      loader: () =>
+        this.rpcService.resolvePresetTestBuilds({
+          assignmentId,
+          presetIds: normalizedPresetIds,
+          osBuild,
+        }),
+      clone: items => items.map(clonePresetTestBuildResolution),
+      shouldCache: items => items.every(item => item.warnings.length === 0),
+    });
+  }
+
+  /**
+   * Lists `.zip` archives in the shared Drive subfolder matching `driveType`
+   * (trimmed, case-insensitive, e.g. `"gts"`, `"sts"`). Blank types
+   * short-circuit to `[]` without querying the server.
+   */
+  listDrive(driveType: string): Observable<IDriveFile[]> {
+    const normalizedType = trimText(driveType).toLowerCase();
+    if (!normalizedType) {
+      return of([]);
+    }
+    return getCachedObservable({
+      cache: this.driveFilesCache,
+      key: normalizedType,
+      loader: () => {
+        const req = new ListDriveRequest().setType(normalizedType);
+        return this.client
+          .listDrive(req, deadlineMetadata(SUGGESTIONS_RPC_TIMEOUT_MS))
+          .then(resp =>
+            normalizeDriveFiles(resp.getFilesList().map(toDriveFile))
+          );
+      },
+      clone: files => files.map(file => ({...file})),
     });
   }
 }

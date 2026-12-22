@@ -196,6 +196,10 @@ export interface IDriveFile {
   readonly name: string;
 }
 
+export interface ITestBuildOverride {
+  readonly testBuild: string;
+}
+
 export interface ILaunchAssignmentPresetsParams {
   readonly assignmentId: string;
   readonly selection?: AssignmentSelection;
@@ -204,6 +208,8 @@ export interface ILaunchAssignmentPresetsParams {
   readonly pool?: string;
   /** Explicit subset to launch, in checklist order; empty uses `selection`. */
   readonly presetIds?: readonly string[];
+  /** Explicit test builds only; omitted presets retain their server defaults. */
+  readonly testBuildOverrides?: Readonly<Record<string, ITestBuildOverride>>;
 }
 
 export interface ILaunchAssignmentPresetsResult {

@@ -3,15 +3,18 @@ import {Timestamp} from 'google-protobuf/google/protobuf/timestamp_pb';
 import {
   ILaunchAssignmentPresetsParams,
   ILaunchPresetParams,
+  IResolvePresetTestBuildsParams,
 } from '../models/presets';
 import {
   LAUNCH_PRESET_RPC_TIMEOUT_MS,
   PRESETS_RPC_TIMEOUT_MS,
+  RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS,
   RUN_ALL_RPC_TIMEOUT_MS,
   SatlabRpcService,
   deadlineMetadata,
 } from './satlab-rpc.service';
 import {
+  AndroidBuildInput,
   AssignmentView,
   GetDevicePresetsRequest,
   GetDevicePresetsResponse,
@@ -19,7 +22,11 @@ import {
   LaunchAssignmentPresetsResponse,
   LaunchPresetRequest,
   LaunchPresetResponse,
+  PresetTestBuildResolution,
   PresetView,
+  ResolvedTestBuild,
+  ResolvePresetTestBuildsRequest,
+  ResolvePresetTestBuildsResponse,
   TaskBuildLinkRequest,
   TaskBuildLinkResponse,
 } from './satlabrpc_pb';
@@ -45,6 +52,12 @@ interface PresetsClientSpy {
       metadata: Metadata
     ) => Promise<LaunchAssignmentPresetsResponse>
   >;
+  resolvePresetTestBuilds: jasmine.Spy<
+    (
+      req: ResolvePresetTestBuildsRequest,
+      metadata: Metadata
+    ) => Promise<ResolvePresetTestBuildsResponse>
+  >;
   taskBuildLink: jasmine.Spy<
     (
       req: TaskBuildLinkRequest,
@@ -69,6 +82,7 @@ describe('SatlabRpcService presets RPCs', () => {
       'getDevicePresets',
       'launchPreset',
       'launchAssignmentPresets',
+      'resolvePresetTestBuilds',
       'taskBuildLink',
     ]);
     (service as unknown as {client: unknown}).client = client;
@@ -83,6 +97,7 @@ describe('SatlabRpcService presets RPCs', () => {
       expect(PRESETS_RPC_TIMEOUT_MS).toBe(60_000);
       expect(LAUNCH_PRESET_RPC_TIMEOUT_MS).toBe(300_000);
       expect(RUN_ALL_RPC_TIMEOUT_MS).toBe(300_000);
+      expect(RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS).toBe(60_000);
     });
 
     it('builds an absolute stringified deadline from Date.now()', () => {
@@ -347,6 +362,26 @@ describe('SatlabRpcService presets RPCs', () => {
       expect(req.getPool()).toBe('');
       expect(req.getConfirmSupplemental()).toBeFalse();
       expect(req.getPresetIdsList()).toEqual([]);
+      expect(req.getTestBuildOverridesMap().getLength()).toBe(0);
+    });
+
+    it('serializes only nonempty, trimmed per-preset test builds', async () => {
+      await service.launchAssignmentPresets({
+        ...minimal,
+        testBuildOverrides: {
+          a: {testBuild: ' 123 '},
+          b: {testBuild: ''},
+          c: {testBuild: '  '},
+          d: {testBuild: 'drive-file'},
+        },
+      });
+
+      const builds = LaunchAssignmentPresetsRequest.deserializeBinary(
+        lastRequest().serializeBinary()
+      ).getTestBuildOverridesMap();
+      expect(builds.getLength()).toBe(2);
+      expect(builds.get('a')?.getTestBuild()).toBe('123');
+      expect(builds.get('d')?.getTestBuild()).toBe('drive-file');
     });
 
     it('maps undefined presetIds to an empty list', async () => {
@@ -468,6 +503,109 @@ describe('SatlabRpcService presets RPCs', () => {
       await expectAsync(
         service.launchAssignmentPresets(minimal)
       ).toBeRejectedWithError('deadline exceeded');
+    });
+  });
+
+  describe('resolvePresetTestBuilds', () => {
+    const minimal: IResolvePresetTestBuildsParams = {assignmentId: 'a-1'};
+
+    beforeEach(() => {
+      client.resolvePresetTestBuilds.and.resolveTo(
+        new ResolvePresetTestBuildsResponse()
+      );
+    });
+
+    function lastRequest(): ResolvePresetTestBuildsRequest {
+      return client.resolvePresetTestBuilds.calls.mostRecent().args[0];
+    }
+
+    it('defaults optional fields for a minimal request', async () => {
+      await service.resolvePresetTestBuilds(minimal);
+
+      const req = lastRequest();
+      expect(req).toBeInstanceOf(ResolvePresetTestBuildsRequest);
+      expect(req.getAssignmentId()).toBe('a-1');
+      expect(req.getPresetIdsList()).toEqual([]);
+      expect(req.getOsBuild()).toBe('');
+    });
+
+    it('sets every provided field and defensively copies presetIds', async () => {
+      const presetIds = ['p-2', 'p-1'];
+      await service.resolvePresetTestBuilds({
+        assignmentId: 'a-2',
+        presetIds,
+        osBuild: '15200215',
+      });
+      presetIds.push('p-3');
+      presetIds[0] = 'mutated';
+
+      const req = lastRequest();
+      expect(req.getAssignmentId()).toBe('a-2');
+      expect(req.getPresetIdsList()).toEqual(['p-2', 'p-1']);
+      expect(req.getOsBuild()).toBe('15200215');
+    });
+
+    it('sends a call-time RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS deadline', async () => {
+      jasmine.clock().mockDate(new Date(NOW_MS + 2_500));
+      await service.resolvePresetTestBuilds(minimal);
+
+      const [, metadata] =
+        client.resolvePresetTestBuilds.calls.mostRecent().args;
+      expect(metadata).toEqual({
+        deadline: String(NOW_MS + 2_500 + RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS),
+      });
+    });
+
+    it('maps the response proto', async () => {
+      client.resolvePresetTestBuilds.and.resolveTo(
+        new ResolvePresetTestBuildsResponse().setItemsList([
+          new PresetTestBuildResolution()
+            .setPresetId('p-cts')
+            .setSuite('cts')
+            .setDefaultBuild(
+              new ResolvedTestBuild()
+                .setSource(ResolvedTestBuild.Source.OS_BUILD)
+                .setBuildId('15200215')
+            )
+            .setRequired(false)
+            .setAllowOverride(true)
+            .setAndroidBuild(
+              new AndroidBuildInput().setTargetsList(['test_suites_x86_64'])
+            ),
+        ])
+      );
+
+      expect(await service.resolvePresetTestBuilds(minimal)).toEqual([
+        {
+          presetId: 'p-cts',
+          suite: 'cts',
+          defaultBuild: {
+            source: 'OS_BUILD',
+            buildId: '15200215',
+            displayName: '',
+            device: '',
+            branch: '',
+          },
+          required: false,
+          allowOverride: true,
+          warnings: [],
+          input: {
+            kind: 'android_build',
+            targets: ['test_suites_x86_64'],
+            branchLookupTargets: [],
+            defaultBranch: '',
+            branchLocked: false,
+          },
+        },
+      ]);
+    });
+
+    it('propagates RPC rejections', async () => {
+      client.resolvePresetTestBuilds.and.rejectWith(new Error('not found'));
+
+      await expectAsync(
+        service.resolvePresetTestBuilds(minimal)
+      ).toBeRejectedWithError('not found');
     });
   });
 

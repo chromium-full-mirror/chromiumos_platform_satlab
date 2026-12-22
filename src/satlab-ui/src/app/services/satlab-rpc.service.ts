@@ -24,12 +24,15 @@ import {
   ILaunchAssignmentPresetsResult,
   ILaunchPresetParams,
   ILaunchPresetResult,
+  IPresetTestBuildResolution,
+  IResolvePresetTestBuildsParams,
 } from '../models/presets';
 import {
   toDevicePresetsResponse,
   toLaunchAssignmentPresetsResult,
   toLaunchPresetResult,
   toProtoSelection,
+  toResolvePresetTestBuildsResponse,
 } from './presets-proto-mapper';
 import {
   IBuildSelectFields,
@@ -120,6 +123,8 @@ import {
   GetDevicePresetsRequest,
   LaunchAssignmentPresetsRequest,
   LaunchPresetRequest,
+  ResolvePresetTestBuildsRequest,
+  TestBuildOverride,
 } from './satlabrpc_pb';
 import {Injectable} from '@angular/core';
 import {
@@ -159,6 +164,11 @@ export const LAUNCH_PRESET_RPC_TIMEOUT_MS = 300_000;
  * bounded concurrency on the server.
  */
 export const RUN_ALL_RPC_TIMEOUT_MS = 300_000;
+
+/**
+ * Allow the server's 30s pinned-config and fetch fallbacks to complete.
+ */
+export const RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS = 60_000;
 
 /**
  * Builds gRPC-Web call metadata carrying an absolute deadline. grpc-web turns
@@ -1494,11 +1504,35 @@ export class SatlabRpcService {
       .setConfirmSupplemental(Boolean(params.confirmSupplemental))
       .setPool(params.pool ?? '')
       .setPresetIdsList([...(params.presetIds ?? [])]);
+    for (const [id, override] of Object.entries(
+      params.testBuildOverrides ?? {}
+    )) {
+      const build = override.testBuild.trim();
+      if (build) {
+        req
+          .getTestBuildOverridesMap()
+          .set(id, new TestBuildOverride().setTestBuild(build));
+      }
+    }
     const resp = await this.client.launchAssignmentPresets(
       req,
       deadlineMetadata(RUN_ALL_RPC_TIMEOUT_MS)
     );
     return toLaunchAssignmentPresetsResult(resp);
+  }
+
+  public async resolvePresetTestBuilds(
+    params: IResolvePresetTestBuildsParams
+  ): Promise<IPresetTestBuildResolution[]> {
+    const req = new ResolvePresetTestBuildsRequest()
+      .setAssignmentId(params.assignmentId)
+      .setPresetIdsList([...(params.presetIds ?? [])])
+      .setOsBuild(params.osBuild ?? '');
+    const resp = await this.client.resolvePresetTestBuilds(
+      req,
+      deadlineMetadata(RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS)
+    );
+    return toResolvePresetTestBuildsResponse(resp);
   }
 }
 

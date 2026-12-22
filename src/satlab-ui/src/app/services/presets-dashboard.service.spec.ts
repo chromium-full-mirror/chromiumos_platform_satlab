@@ -119,6 +119,7 @@ describe('PresetsDashboardService', () => {
       selection: 'ALL' as const,
       pool: 'partner-pool',
       confirmSupplemental: false,
+      testBuildOverrides: {'p-1': {testBuild: '123'}},
     };
     const result = await firstValueFrom(
       service.launchAssignmentPresets(params)

@@ -11,24 +11,43 @@ import {
   SUGGESTIONS_RPC_TIMEOUT_MS,
 } from './preset-build-suggestions.service';
 import {
+  AndroidBuildInput,
+  DriveArchiveInput,
   GetAndroidBuildBranchRequest,
   GetAndroidBuildBranchResponse,
   ListAndroidBranchesRequest,
   ListAndroidBranchesResponse,
   ListAndroidBuildsRequest,
   ListAndroidBuildsResponse,
+  ListDriveRequest,
+  ListDriveResponse,
+  PresetTestBuildResolution,
+  ResolvedTestBuild,
+  ResolvePresetTestBuildsRequest,
+  ResolvePresetTestBuildsResponse,
+  XtsPinVariant,
 } from './satlabrpc_pb';
+import {
+  RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS,
+  SatlabRpcService,
+} from './satlab-rpc.service';
 
 interface ISuggestionsClient {
   getAndroidBuildBranch: jasmine.Spy;
   listAndroidBranches: jasmine.Spy;
   listAndroidBuilds: jasmine.Spy;
+  listDrive: jasmine.Spy;
+}
+
+interface IRpcClient {
+  resolvePresetTestBuilds: jasmine.Spy;
 }
 
 describe('PresetBuildSuggestionsService', () => {
   const BASE_NOW_MS = 1_700_000_000_000;
   let service: PresetBuildSuggestionsService;
   let client: ISuggestionsClient;
+  let rpcClient: IRpcClient;
   let nowMs: number;
 
   beforeEach(() => {
@@ -38,10 +57,17 @@ describe('PresetBuildSuggestionsService', () => {
     service = TestBed.inject(PresetBuildSuggestionsService);
     const rawClient = (service as unknown as {client: ISuggestionsClient})
       .client;
+    const rawRpcClient = (
+      TestBed.inject(SatlabRpcService) as unknown as {client: IRpcClient}
+    ).client;
     client = {
       getAndroidBuildBranch: spyOn(rawClient, 'getAndroidBuildBranch'),
       listAndroidBranches: spyOn(rawClient, 'listAndroidBranches'),
       listAndroidBuilds: spyOn(rawClient, 'listAndroidBuilds'),
+      listDrive: spyOn(rawClient, 'listDrive'),
+    };
+    rpcClient = {
+      resolvePresetTestBuilds: spyOn(rawRpcClient, 'resolvePresetTestBuilds'),
     };
   });
 
@@ -471,6 +497,329 @@ describe('PresetBuildSuggestionsService', () => {
         await firstValueFrom(service.listBuilds('a', 'b\0c', ['d']))
       ).toEqual(['a|b\0c|d']);
       expect(client.listAndroidBuilds).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe('resolvePresetTestBuilds', () => {
+    function makeResolutionResponse(): ResolvePresetTestBuildsResponse {
+      return new ResolvePresetTestBuildsResponse().setItemsList([
+        new PresetTestBuildResolution()
+          .setPresetId('p-cts')
+          .setSuite('cts')
+          .setDefaultBuild(
+            new ResolvedTestBuild()
+              .setSource(ResolvedTestBuild.Source.PINNED)
+              .setBuildId('15300001')
+              .setDevice('brya')
+              .setBranch('git_main-cts')
+          )
+          .setAllowOverride(true)
+          .setAndroidBuild(
+            new AndroidBuildInput()
+              .setTargetsList(['test_suites_x86_64'])
+              .setBranchLookupTargetsList(['brya-userdebug'])
+              .setDefaultBranch('git_main-cts')
+          ),
+        new PresetTestBuildResolution()
+          .setPresetId('p-sts')
+          .setSuite('sts')
+          .setDefaultBuild(
+            new ResolvedTestBuild().setSource(
+              ResolvedTestBuild.Source.PINNED_MULTI_ARCH
+            )
+          )
+          .setRequired(true)
+          .setAllowOverride(true)
+          .setDriveArchive(
+            new DriveArchiveInput()
+              .setDriveType('sts')
+              .setPinnedVariantsList([
+                new XtsPinVariant()
+                  .setArch('arm64')
+                  .setTestBuild('drive-1')
+                  .setTestBuildName('android-sts-arm64.zip'),
+              ])
+          ),
+      ]);
+    }
+
+    it('short-circuits blank assignmentId and blank-only explicit presetIds', async () => {
+      expect(
+        await firstValueFrom(
+          service.resolvePresetTestBuilds({assignmentId: ''})
+        )
+      ).toEqual([]);
+      expect(
+        await firstValueFrom(
+          service.resolvePresetTestBuilds({assignmentId: '   '})
+        )
+      ).toEqual([]);
+      expect(
+        await firstValueFrom(
+          service.resolvePresetTestBuilds({
+            assignmentId: 'a-1',
+            presetIds: ['', '   '],
+          })
+        )
+      ).toEqual([]);
+      expect(rpcClient.resolvePresetTestBuilds).not.toHaveBeenCalled();
+    });
+
+    it('allows omitted or empty presetIds to resolve all launchable presets', async () => {
+      rpcClient.resolvePresetTestBuilds.and.callFake(
+        (req: ResolvePresetTestBuildsRequest) => {
+          expect(req.getAssignmentId()).toBe('a-1');
+          expect(req.getPresetIdsList()).toEqual([]);
+          expect(req.getOsBuild()).toBe('');
+          return Promise.resolve(new ResolvePresetTestBuildsResponse());
+        }
+      );
+
+      expect(
+        await firstValueFrom(
+          service.resolvePresetTestBuilds({assignmentId: 'a-1'})
+        )
+      ).toEqual([]);
+      // Empty array shares the same cache entry as omitted presetIds.
+      expect(
+        await firstValueFrom(
+          service.resolvePresetTestBuilds({assignmentId: 'a-1', presetIds: []})
+        )
+      ).toEqual([]);
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(1);
+    });
+
+    it('normalizes params, deduplicates in-flight calls, uses 15s deadline, caches for 5 min, and deep-clones', async () => {
+      rpcClient.resolvePresetTestBuilds.and.callFake(
+        (req: ResolvePresetTestBuildsRequest) => {
+          expect(req.getAssignmentId()).toBe('a-1');
+          expect(req.getOsBuild()).toBe('15200215');
+          expect(req.getPresetIdsList()).toEqual(['p-cts', 'p-sts']);
+          return Promise.resolve(makeResolutionResponse());
+        }
+      );
+
+      const [first, second] = await Promise.all([
+        firstValueFrom(
+          service.resolvePresetTestBuilds({
+            assignmentId: ' a-1 ',
+            presetIds: [' p-sts ', 'p-cts', 'p-sts', ' '],
+            osBuild: ' 15200215 ',
+          })
+        ),
+        firstValueFrom(
+          service.resolvePresetTestBuilds({
+            assignmentId: 'a-1',
+            presetIds: ['p-cts', 'p-sts'],
+            osBuild: '15200215',
+          })
+        ),
+      ]);
+
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(1);
+      const [, metadata] =
+        rpcClient.resolvePresetTestBuilds.calls.mostRecent().args;
+      expect(metadata.deadline).toBe(
+        String(BASE_NOW_MS + RESOLVE_TEST_BUILDS_RPC_TIMEOUT_MS)
+      );
+
+      // Mutate every nested structure on `first` and verify cached copy is intact.
+      (first[0].defaultBuild as {buildId: string}).buildId = 'mutated';
+      (first[0].warnings as string[]).push('mutated');
+      if (first[0].input?.kind === 'android_build') {
+        (first[0].input.targets as string[]).push('mutated');
+        (first[0].input.branchLookupTargets as string[]).push('mutated');
+      }
+      if (first[1].input?.kind === 'drive_archive') {
+        (first[1].input.pinnedVariants[0] as {testBuild: string}).testBuild =
+          'mutated';
+      }
+      first.pop();
+
+      expect(second.length).toBe(2);
+      expect(second[0].defaultBuild.buildId).toBe('15300001');
+      expect(second[0].warnings).toEqual([]);
+      expect(
+        second[0].input?.kind === 'android_build' ? second[0].input.targets : []
+      ).toEqual(['test_suites_x86_64']);
+      expect(
+        second[1].input?.kind === 'drive_archive'
+          ? second[1].input.pinnedVariants[0].testBuild
+          : ''
+      ).toBe('drive-1');
+
+      nowMs += SUGGESTIONS_CACHE_TTL_MS - 1;
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({
+          assignmentId: 'a-1',
+          presetIds: ['p-cts', 'p-sts'],
+          osBuild: '15200215',
+        })
+      );
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(1);
+
+      nowMs += 1;
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({
+          assignmentId: 'a-1',
+          presetIds: ['p-cts', 'p-sts'],
+          osBuild: '15200215',
+        })
+      );
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not cache responses with warnings or RPC errors so retries re-fetch', async () => {
+      let attempt = 0;
+      rpcClient.resolvePresetTestBuilds.and.callFake(() => {
+        attempt++;
+        if (attempt === 1) {
+          return Promise.resolve(
+            new ResolvePresetTestBuildsResponse().setItemsList([
+              new PresetTestBuildResolution()
+                .setPresetId('p-cts')
+                .setWarningsList(['GCS pin lookup timed out']),
+            ])
+          );
+        }
+        if (attempt === 2) {
+          return Promise.reject(new Error('deadline exceeded'));
+        }
+        return Promise.resolve(
+          new ResolvePresetTestBuildsResponse().setItemsList([
+            new PresetTestBuildResolution().setPresetId('p-cts'),
+          ])
+        );
+      });
+
+      const warned = await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a-1'})
+      );
+      expect(warned[0].warnings).toEqual(['GCS pin lookup timed out']);
+      await expectAsync(
+        firstValueFrom(service.resolvePresetTestBuilds({assignmentId: 'a-1'}))
+      ).toBeRejectedWithError('deadline exceeded');
+      const clean = await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a-1'})
+      );
+      expect(clean[0].warnings).toEqual([]);
+      // Clean response is now cached.
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a-1'})
+      );
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(3);
+    });
+
+    it('isolates cache keys and resets on clearCache()', async () => {
+      rpcClient.resolvePresetTestBuilds.and.callFake(() =>
+        Promise.resolve(new ResolvePresetTestBuildsResponse())
+      );
+
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a-1', osBuild: '1'})
+      );
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a-1', osBuild: '2'})
+      );
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({
+          assignmentId: 'a-1',
+          osBuild: '1',
+          presetIds: ['p-1'],
+        })
+      );
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a\0x', osBuild: 'y'})
+      );
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a', osBuild: 'x\0y'})
+      );
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(5);
+
+      service.clearCache();
+      await firstValueFrom(
+        service.resolvePresetTestBuilds({assignmentId: 'a-1', osBuild: '1'})
+      );
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(6);
+    });
+  });
+
+  describe('listDrive', () => {
+    it('short-circuits blank drive types without calling the RPC', async () => {
+      expect(await firstValueFrom(service.listDrive(''))).toEqual([]);
+      expect(await firstValueFrom(service.listDrive('   '))).toEqual([]);
+      expect(client.listDrive).not.toHaveBeenCalled();
+    });
+
+    it('normalizes driveType, uses 15s deadline, deduplicates/filters files, caches, and clones', async () => {
+      client.listDrive.and.callFake((req: ListDriveRequest) => {
+        expect(req.getType()).toBe('gts');
+        return Promise.resolve(
+          new ListDriveResponse().setFilesList([
+            new ListDriveResponse.File()
+              .setId(' id-1 ')
+              .setName(' android-gts-12.zip '),
+            new ListDriveResponse.File().setId('').setName('missing-id.zip'),
+            new ListDriveResponse.File().setId('id-no-name').setName('   '),
+            new ListDriveResponse.File()
+              .setId('id-1')
+              .setName('duplicate-id.zip'),
+            new ListDriveResponse.File()
+              .setId('id-2')
+              .setName('android-gts-11.zip'),
+          ])
+        );
+      });
+
+      const [first, second] = await Promise.all([
+        firstValueFrom(service.listDrive(' GTS ')),
+        firstValueFrom(service.listDrive('gts')),
+      ]);
+      expect(first).toEqual([
+        {id: 'id-1', name: 'android-gts-12.zip'},
+        {id: 'id-2', name: 'android-gts-11.zip'},
+      ]);
+      expect(second).toEqual(first);
+      expect(client.listDrive).toHaveBeenCalledTimes(1);
+      const [, metadata] = client.listDrive.calls.mostRecent().args;
+      expect(metadata.deadline).toBe(
+        String(BASE_NOW_MS + SUGGESTIONS_RPC_TIMEOUT_MS)
+      );
+
+      // Mutate emitted file and array.
+      (first[0] as {name: string}).name = 'mutated';
+      first.push({id: 'id-3', name: 'extra.zip'});
+      const cached = await firstValueFrom(service.listDrive('gts'));
+      expect(cached).toEqual([
+        {id: 'id-1', name: 'android-gts-12.zip'},
+        {id: 'id-2', name: 'android-gts-11.zip'},
+      ]);
+
+      nowMs += SUGGESTIONS_CACHE_TTL_MS;
+      await firstValueFrom(service.listDrive('gts'));
+      expect(client.listDrive).toHaveBeenCalledTimes(2);
+    });
+
+    it('caches empty lists, evicts RPC errors, and clears via clearCache()', async () => {
+      let attempt = 0;
+      client.listDrive.and.callFake(() => {
+        attempt++;
+        if (attempt === 1) {
+          return Promise.reject(new Error('drive unavailable'));
+        }
+        return Promise.resolve(new ListDriveResponse());
+      });
+
+      await expectAsync(
+        firstValueFrom(service.listDrive('sts'))
+      ).toBeRejectedWithError('drive unavailable');
+      expect(await firstValueFrom(service.listDrive('sts'))).toEqual([]);
+      expect(await firstValueFrom(service.listDrive('sts'))).toEqual([]);
+      expect(client.listDrive).toHaveBeenCalledTimes(2);
+
+      service.clearCache();
+      await firstValueFrom(service.listDrive('sts'));
+      expect(client.listDrive).toHaveBeenCalledTimes(3);
     });
   });
 });
