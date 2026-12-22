@@ -686,12 +686,11 @@ describe('AssignmentCardComponent', () => {
       ).map(part => part.textContent?.trim() ?? '');
     }
 
-    it('groups presets into labelled "Run together (N)" and "Run individually (N)" sections', () => {
+    it('groups presets into labelled "Select all" and "Run individually (N)" sections', () => {
       const el = render(mixedAssignment());
 
       expect(headerParts(query(el, 'bulk-group-header'))).toEqual([
-        'Run together (3)',
-        'Shared pool & OS build',
+        'Select all',
       ]);
       expect(headerParts(query(el, 'individual-group-header'))).toEqual([
         'Run individually (2)',
@@ -859,12 +858,11 @@ describe('AssignmentCardComponent', () => {
       expect(el.textContent).not.toContain('supplemental');
     });
 
-    it('renders only the "Run together" group when every preset is bulk-eligible', () => {
+    it('renders only the "Select all" header when every preset is bulk-eligible', () => {
       const el = render(makeAssignment({presets: eligiblePresets(2)}));
 
       expect(headerParts(query(el, 'bulk-group-header'))).toEqual([
-        'Run together (2)',
-        'Shared pool & OS build',
+        'Select all',
       ]);
       expect(query(el, 'individual-group-header')).toBeNull();
       expect(checkboxes(el).length).toBe(2);

@@ -102,7 +102,7 @@
           [checked]="allSelected()"
           [indeterminate]="someSelected()"
           (change)="toggleSelectAll()"
-          aria-label="Select all presets that run together"
+          aria-label="Select all presets"
           data-testid="select-all-checkbox"
         >
         </mat-checkbox>
@@ -112,8 +112,7 @@
           [for]="selectAllBox.inputId"
           data-testid="select-all-label"
         >
-          <span class="group-title">Run together ({{ bulkEligiblePresets().length }})</span>
-          <span class="group-hint">Shared pool &amp; OS build</span>
+          <span class="group-title">Select all</span>
         </label>
       </div>
       <app-preset-row
