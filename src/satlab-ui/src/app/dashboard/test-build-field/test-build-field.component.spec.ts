@@ -311,6 +311,7 @@ describe('TestBuildFieldComponent', () => {
     chips[0].click();
     fixture.detectChanges();
     expect(host.value()).toBe('id-arm64');
+    expect(host.latestState()?.displayName).toBe('android-sts-17-arm64.zip');
     expect(query<HTMLInputElement>(el, 'test-build-input')!.value).toBe(
       'android-sts-17-arm64.zip'
     );
@@ -340,6 +341,14 @@ describe('TestBuildFieldComponent', () => {
     expect(host.value()).toBe('id-other');
     expect(query(el, 'test-build-override-cue')).not.toBeNull();
     expect(input.value).toBe('android-sts-16-arm64.zip');
+    expect(host.latestState()?.displayName).toBe('android-sts-16-arm64.zip');
+
+    query(el, 'test-build-reset-btn')!.click();
+    fixture.detectChanges();
+    expect(host.value()).toBe('');
+    expect(host.latestState()?.displayName).toBeUndefined();
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('refreshes a restored Drive ID when its filename arrives without changing the submitted value', () => {
@@ -388,6 +397,7 @@ describe('TestBuildFieldComponent', () => {
     expect(query(el, 'drive-suggestions-caption')?.textContent).toContain(
       '1 STS archive available in Drive.'
     );
+    expect(document.activeElement).toBe(query(el, 'test-build-input'));
     // User's pasted Drive ID is preserved.
     expect(host.value()).toBe('1aBcDeFgHiJkLmNoP');
   });

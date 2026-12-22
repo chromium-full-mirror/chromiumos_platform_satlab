@@ -6,7 +6,7 @@
     inputName="testBuild"
     placeholder="Select or enter an Android build ID"
     [value]="valueSig()"
-    (valueChange)="onAndroidValueChange($event)"
+    (valueChange)="emitUserValue($event)"
     [required]="isRequired()"
     [cycleBuild]="defaultBuildId()"
     cycleTag="(Default)"
@@ -46,139 +46,24 @@
   </ng-template>
 
   <ng-template #nonAndroidTpl>
-    <ng-container *ngIf="driveInput() as drive; else fallbackOrReadOnlyTpl">
-      <mat-form-field
-        appearance="outline"
-        subscriptSizing="dynamic"
-        class="w-full"
-        data-testid="test-build-drive-field"
-      >
-        <mat-label>{{ label }}</mat-label>
-        <input
-          #driveInput
-          #driveTrigger="matAutocompleteTrigger"
-          matInput
-          autocomplete="off"
-          name="testBuild"
-          [value]="driveInputText()"
-          (input)="onDriveInput($event)"
-          (keydown.enter)="onDriveEnterKey($event, driveTrigger)"
-          [required]="isRequired()"
-          [placeholder]="drivePlaceholder()"
-          [matAutocomplete]="driveAuto"
-          [matAutocompleteDisabled]="filteredDriveFiles().length === 0"
-          data-testid="test-build-input"
-        />
-        <mat-spinner
-          *ngIf="ctrlState().loading || ctrlState().loadingDrive"
-          matSuffix
-          diameter="16"
-          class="field-spinner mr-2"
-          aria-label="Loading Drive archives"
-          data-testid="test-build-drive-spinner"
-        ></mat-spinner>
-        <mat-autocomplete
-          #driveAuto="matAutocomplete"
-          class="dashboard-select-panel build-autocomplete-panel"
-          [displayWith]="displayDriveValue"
-          (optionSelected)="onDriveOptionSelected($event)"
-        >
-          <mat-option
-            *ngFor="let file of filteredDriveFiles(); trackBy: trackDriveFile"
-            [value]="file.id"
-            [title]="file.name"
-            data-testid="drive-file-option"
-          >
-            <span class="build-option-row">
-              <span class="build-option-id">{{ file.name }}</span>
-              <span
-                *ngIf="isDefaultDriveFile(file)"
-                class="build-cycle-tag"
-                data-testid="drive-default-tag"
-                >(Default)</span
-              >
-            </span>
-          </mat-option>
-        </mat-autocomplete>
-
-        <mat-hint
-          *ngIf="isOverridden(); else driveDefaultHintTpl"
-          class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
-          data-testid="test-build-override-cue"
-        >
-          <ng-container [ngTemplateOutlet]="overrideHintBodyTpl"></ng-container>
-        </mat-hint>
-        <ng-template #driveDefaultHintTpl>
-          <mat-hint data-testid="test-build-hint">{{ defaultHint() }}</mat-hint>
-        </ng-template>
-      </mat-form-field>
-
-      <div
-        *ngIf="drive.pinnedVariants.length > 0"
-        class="pinned-variants flex min-w-0 flex-wrap items-center gap-1.5 px-4 text-xs"
-        data-testid="pinned-variants"
-      >
-        <span class="suggestions-caption">Recommended:</span>
-        <button
-          *ngFor="let variant of drive.pinnedVariants; trackBy: trackVariant"
-          type="button"
-          class="variant-chip cursor-pointer text-xs"
-          [class.variant-chip-selected]="isVariantSelected(variant)"
-          [attr.aria-pressed]="isVariantSelected(variant)"
-          [title]="variantLabel(variant)"
-          (click)="selectPinnedVariant(variant)"
-          data-testid="pinned-variant-btn"
-        >
-          <strong *ngIf="variant.arch">{{ variant.arch }}:</strong>
-          <span>{{ variantLabel(variant) }}</span>
-        </button>
-      </div>
-
-      <div
-        class="suggestions-meta flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 text-xs"
-        data-testid="drive-suggestions-meta"
-      >
-        <span
-          class="suggestions-caption min-w-0"
-          aria-live="polite"
-          data-testid="drive-suggestions-caption"
-        >
-          <ng-container *ngIf="ctrlState().loadingDrive; else driveReadyTpl">
-            Loading {{ driveTypeLabel() || 'test' }} archives from Drive...
-          </ng-container>
-          <ng-template #driveReadyTpl>
-            <ng-container *ngIf="ctrlState().driveError; else driveLoadedTpl">
-              Couldn't load {{ driveTypeLabel() || 'test' }} archives from
-              Drive. Paste a Drive file ID above.
-              <button
-                type="button"
-                class="field-link-btn ml-1 cursor-pointer text-xs font-medium"
-                (click)="retryDrive()"
-                data-testid="retry-drive-btn"
-              >
-                Retry
-              </button>
-            </ng-container>
-            <ng-template #driveLoadedTpl>
-              <ng-container
-                *ngIf="ctrlState().driveFiles.length > 0; else driveEmptyTpl"
-              >
-                {{ ctrlState().driveFiles.length }}
-                {{ driveTypeLabel() || 'test' }}
-                {{
-                  ctrlState().driveFiles.length === 1 ? 'archive' : 'archives'
-                }}
-                available in Drive.
-              </ng-container>
-              <ng-template #driveEmptyTpl>
-                No {{ driveTypeLabel() || 'test' }} archives found in Drive.
-                Paste a Drive file ID above.
-              </ng-template>
-            </ng-template>
-          </ng-template>
-        </span>
-      </div>
-    </ng-container>
+    <app-drive-archive-field
+      *ngIf="driveInput() as drive; else fallbackOrReadOnlyTpl"
+      [config]="drive"
+      [files]="ctrlState().driveFiles"
+      [loading]="ctrlState().loadingDrive"
+      [resolving]="ctrlState().loading"
+      [error]="ctrlState().driveError"
+      [value]="valueSig()"
+      [label]="label"
+      [required]="isRequired()"
+      [defaultHint]="defaultHint()"
+      [defaultBuild]="resolution()?.defaultBuild"
+      [overridden]="isOverridden()"
+      [overrideLabel]="overrideLabel()"
+      (valueChange)="emitUserValue($event)"
+      (reset)="onReset()"
+      (retry)="retryDrive()"
+    />
 
     <ng-template #fallbackOrReadOnlyTpl>
       <div

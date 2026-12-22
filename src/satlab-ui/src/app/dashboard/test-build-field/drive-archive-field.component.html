@@ -1,0 +1,120 @@
+<div class="flex min-w-0 flex-col gap-1.5">
+  <mat-form-field
+    appearance="outline"
+    subscriptSizing="dynamic"
+    class="w-full"
+    data-testid="test-build-drive-field"
+  >
+    <mat-label>{{ label }}</mat-label>
+    <input
+      #driveInput
+      matInput
+      autocomplete="off"
+      name="testBuild"
+      [value]="query() || displayDriveValue(value)"
+      (input)="onInput(driveInput.value)"
+      (keydown.enter)="onEnterKey($event)"
+      [required]="required"
+      [placeholder]="placeholder(config.driveType)"
+      [matAutocomplete]="driveAuto"
+      [matAutocompleteDisabled]="filteredFiles().length === 0"
+      data-testid="test-build-input"
+    />
+    @if (resolving || loading) {
+      <mat-spinner
+        matSuffix
+        diameter="16"
+        class="field-spinner mr-2"
+        aria-label="Loading Drive archives"
+        data-testid="test-build-drive-spinner"
+      ></mat-spinner>
+    }
+    <mat-autocomplete
+      #driveAuto="matAutocomplete"
+      class="dashboard-select-panel build-autocomplete-panel"
+      [displayWith]="displayDriveValue"
+      (optionSelected)="selectFile($event.option.value)"
+    >
+      @for (file of filteredFiles(); track file.id) {
+        <mat-option [value]="file.id" [title]="file.name" data-testid="drive-file-option">
+          <span class="build-option-row">
+            <span class="build-option-id">{{ file.name }}</span>
+            @if (isDefaultDriveFile(file)) {
+              <span class="build-cycle-tag" data-testid="drive-default-tag">(Default)</span>
+            }
+          </span>
+        </mat-option>
+      }
+    </mat-autocomplete>
+
+    @if (overridden) {
+      <mat-hint
+        class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
+        data-testid="test-build-override-cue"
+      >
+        <mat-icon class="field-icon override-icon shrink-0" aria-hidden="true">warning_amber</mat-icon>
+        <span>{{ overrideLabel }}</span>
+        <button
+          type="button"
+          class="field-link-btn cursor-pointer text-xs font-medium"
+          [attr.aria-label]="'Reset ' + label"
+          (click)="reset.emit()"
+          data-testid="test-build-reset-btn"
+        >
+          Reset
+        </button>
+      </mat-hint>
+    } @else {
+      <mat-hint data-testid="test-build-hint">{{ defaultHint }}</mat-hint>
+    }
+  </mat-form-field>
+
+  @if (config.pinnedVariants.length) {
+    <div
+      class="pinned-variants flex min-w-0 flex-wrap items-center gap-1.5 px-4 text-xs"
+      data-testid="pinned-variants"
+    >
+      <span class="suggestions-caption">Recommended:</span>
+      @for (variant of config.pinnedVariants; track variant.arch + ':' + variantValue(variant)) {
+        <button
+          type="button"
+          class="variant-chip cursor-pointer text-xs"
+          [class.variant-chip-selected]="isVariantSelected(variant)"
+          [attr.aria-pressed]="isVariantSelected(variant)"
+          [title]="variantLabel(variant)"
+          (click)="selectFile(variantValue(variant), variantLabel(variant))"
+          data-testid="pinned-variant-btn"
+        >
+          @if (variant.arch) { <strong>{{ variant.arch }}:</strong> }
+          <span>{{ variantLabel(variant) }}</span>
+        </button>
+      }
+    </div>
+  }
+
+  <div
+    class="suggestions-meta flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 text-xs"
+    data-testid="drive-suggestions-meta"
+  >
+    <span class="suggestions-caption min-w-0" aria-live="polite" data-testid="drive-suggestions-caption">
+      @let suite = config.driveType.trim().toUpperCase() || 'test';
+      @if (loading) {
+        Loading {{ suite }} archives from Drive...
+      } @else if (error) {
+        Couldn't load {{ suite }} archives from Drive. Paste a Drive file ID above.
+        <button
+          type="button"
+          class="field-link-btn ml-1 cursor-pointer text-xs font-medium"
+          (click)="driveInput.focus(); retry.emit()"
+          data-testid="retry-drive-btn"
+        >
+          Retry
+        </button>
+      } @else if (files.length) {
+        {{ files.length }} {{ suite }} {{ files.length === 1 ? 'archive' : 'archives' }} available in Drive.
+      } @else {
+        No {{ suite }} archives found in Drive. Paste a Drive file ID above.
+      }
+    </span>
+  </div>
+</div>
