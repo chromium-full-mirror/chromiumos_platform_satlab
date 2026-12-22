@@ -1,4 +1,19 @@
 <div class="test-build-field flex min-w-0 flex-col gap-1.5">
+  <div *ngIf="canCollapse()" class="test-build-summary flex flex-wrap items-center gap-2 text-[13px]">
+    <span class="font-medium">{{ label }}</span>
+    <span *ngIf="!expanded()" class="min-w-0 break-all text-xs">{{ summary() }}</span>
+    <button
+      type="button"
+      class="field-link-btn ml-auto text-xs font-medium"
+      [attr.aria-label]="(expanded() ? 'Hide ' : 'Change ') + label"
+      [attr.aria-expanded]="expanded()"
+      [attr.aria-controls]="editorId"
+      (click)="expanded.set(!expanded())"
+      data-testid="toggle-test-build"
+    >{{ expanded() ? 'Hide' : 'Change' }}</button>
+  </div>
+  <div [id]="editorId" class="contents">
+  <ng-container *ngIf="showEditor()">
   <app-build-autocomplete-field
     #androidField
     *ngIf="androidInput() as android; else nonAndroidTpl"
@@ -133,6 +148,9 @@
   >
     Clear
   </button>
+
+  </ng-container>
+  </div>
 
   <div
     *ngIf="ctrlState().loading"

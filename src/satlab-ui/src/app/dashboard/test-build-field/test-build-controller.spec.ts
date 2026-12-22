@@ -90,6 +90,8 @@ describe('TestBuildController', () => {
       osBuild: '1',
     });
     expect(controller.state().resolution).toBe(res);
+    expect(spy.listDrive).not.toHaveBeenCalled();
+    controller.setDriveType('gts');
     expect(controller.state().driveFiles.length).toBe(1);
 
     controller.updateQuery({assignmentId: '', presetId: 'p-1', osBuild: '1'});
@@ -198,6 +200,8 @@ describe('TestBuildController', () => {
       presetId: 'p-gts',
       osBuild: '1',
     });
+    expect(spy.listDrive).not.toHaveBeenCalled();
+    controller.setDriveType('gts');
     expect(controller.state().driveFiles.length).toBe(1);
 
     controller.updateQuery({
@@ -245,6 +249,8 @@ describe('TestBuildController', () => {
       presetId: 'p-x',
       osBuild: '1',
     });
+    expect(spy.listDrive).not.toHaveBeenCalled();
+    controller.setDriveType(' GTS ');
     expect(spy.listDrive).toHaveBeenCalledWith('gts');
     expect(controller.state().driveError).toBeTrue();
 
@@ -262,6 +268,7 @@ describe('TestBuildController', () => {
       osBuild: '2',
     });
     tick(TEST_BUILD_DEBOUNCE_MS);
+    controller.setDriveType('gts');
     expect(spy.listDrive).toHaveBeenCalledTimes(2);
 
     // Switching to android_build clears Drive state.
@@ -271,9 +278,20 @@ describe('TestBuildController', () => {
       osBuild: '3',
     });
     tick(TEST_BUILD_DEBOUNCE_MS);
+    controller.setDriveType('');
     expect(controller.state().driveType).toBe('');
     expect(controller.state().driveFiles).toEqual([]);
   }));
+
+  it('cancels the active folder when switching away from Drive', () => {
+    const pending = new Subject<IDriveFile[]>();
+    spy.listDrive.and.returnValue(pending);
+    controller.setDriveType('folder');
+    expect(pending.observed).toBeTrue();
+    controller.setDriveType('');
+    expect(pending.observed).toBeFalse();
+    expect(controller.state().loadingDrive).toBeFalse();
+  });
 
   it('unsubscribes in-flight resolution and Drive observables on destroy', () => {
     const res$ = new Subject<IPresetTestBuildResolution[]>();
@@ -308,6 +326,7 @@ describe('TestBuildController', () => {
       }),
     ]);
     res2$.complete();
+    controller2.setDriveType('gts');
     expect(drive$.observed).toBeTrue();
     ref2.destroy();
     expect(drive$.observed).toBeFalse();

@@ -3636,6 +3636,9 @@ describe('LaunchPresetDialogComponent', () => {
       );
 
       expect(suggestionsSpy.listBranches).not.toHaveBeenCalled();
+      expect(query(optFixture, 'test-build-input')).toBeNull();
+      query(optFixture, 'toggle-test-build')!.click();
+      optFixture.detectChanges();
       const optField = query(optFixture, 'test-build-field')!;
       expect(
         optField.querySelector('[data-testid="branch-picker"]')
@@ -3650,6 +3653,63 @@ describe('LaunchPresetDialogComponent', () => {
         'aosp_x86_64',
         'test_suites_x86_64',
       ]);
+    });
+
+    it('keeps the optional archive list lazy and preserves the file across Hide and Change', async () => {
+      const fixture = await createDialog(
+        {availablePools: ['pool-a']},
+        {
+          configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([
+                {
+                  presetId: 'p-cts',
+                  suite: '',
+                  required: false,
+                  allowOverride: true,
+                  warnings: [],
+                  defaultBuild: {
+                    source: 'PINNED',
+                    buildId: 'pinned',
+                    displayName: 'recommended.zip',
+                    device: '',
+                    branch: '',
+                  },
+                  input: {
+                    kind: 'drive_archive',
+                    driveType: 'folder',
+                    pinnedVariants: [],
+                  },
+                },
+              ])
+            );
+            spy.listDrive.and.returnValue(
+              of([{id: 'file', name: 'custom.zip'}])
+            );
+          },
+        }
+      );
+      const toggle = query(fixture, 'toggle-test-build')!;
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(visibleText(query(fixture, 'test-build-field'))).toContain(
+        'recommended.zip'
+      );
+      expect(suggestionsSpy.listDrive).not.toHaveBeenCalled();
+      toggle.click();
+      fixture.detectChanges();
+      expect(suggestionsSpy.listDrive).toHaveBeenCalledOnceWith('folder');
+      typeInto(fixture, 'test-build-input', 'file');
+      toggle.click();
+      fixture.detectChanges();
+      expect(query(fixture, 'test-build-input')).toBeNull();
+      expect(visibleText(query(fixture, 'test-build-field'))).toContain(
+        'custom.zip'
+      );
+      toggle.click();
+      fixture.detectChanges();
+      expect(query<HTMLInputElement>(fixture, 'test-build-input')?.value).toBe(
+        'custom.zip'
+      );
     });
 
     it('updates canSubmit from dynamic server resolution and displays resolvedTestBuild in results and Technical details', async () => {

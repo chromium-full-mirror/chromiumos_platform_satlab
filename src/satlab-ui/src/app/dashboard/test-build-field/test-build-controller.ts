@@ -116,7 +116,6 @@ export class TestBuildController {
     }
     if (this.state().resolution !== resolution) {
       this.patchState({enabled: true, resolution});
-      this.syncDriveListing(resolution);
     }
   }
 
@@ -234,18 +233,14 @@ export class TestBuildController {
     });
   }
 
-  private syncDriveListing(
-    resolution: IPresetTestBuildResolution | null
-  ): void {
-    const nextDriveType =
-      resolution?.input?.kind === 'drive_archive'
-        ? trimText(resolution.input.driveType).toLowerCase()
-        : '';
+  /** Load only the active Drive picker. Passing an empty type cancels stale requests. */
+  setDriveType(driveType: string): void {
+    const nextDriveType = trimText(driveType).toLowerCase();
     if (!nextDriveType) {
       this.resetDriveState();
       return;
     }
-    if (nextDriveType === this.activeDriveType && !this.state().driveError) {
+    if (nextDriveType === this.activeDriveType) {
       return;
     }
     this.activeDriveType = nextDriveType;
@@ -265,7 +260,6 @@ export class TestBuildController {
             const matched =
               items.find(item => item.presetId === req.presetId) ?? null;
             this.patchState({resolution: matched, error: false});
-            this.syncDriveListing(matched);
           }),
           catchError(() => {
             this.resetDriveState();

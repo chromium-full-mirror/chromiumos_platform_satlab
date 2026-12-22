@@ -8,6 +8,8 @@ import {
   ElementRef,
   EventEmitter,
   inject,
+  input,
+  untracked,
   Input,
   OnChanges,
   Output,
@@ -31,11 +33,14 @@ import {TestBuildController} from './test-build-controller';
 import {
   areTestBuildFieldStatesEqual,
   formatResolvedTestBuildHint,
+  formatResolvedTestBuildBadge,
   formatTestBuildOverrideLabel,
   isTestBuildOverridden,
   ITestBuildFieldState,
   resolveDriveDisplayText,
 } from './test-build-helpers';
+
+let nextEditorId = 0;
 
 @Component({
   selector: 'app-test-build-field',
@@ -65,6 +70,29 @@ export class TestBuildFieldComponent implements OnChanges {
     inject(PresetBuildSuggestionsService),
     inject(DestroyRef)
   );
+
+  /** A batch already supplies its own per-row disclosure. */
+  readonly collapsible = input(false);
+  protected readonly editorId = `test-build-editor-${++nextEditorId}`;
+  protected readonly expanded = signal(false);
+  protected readonly canCollapse = computed(() => {
+    const res = this.resolution();
+    return (
+      this.collapsible() && !!res?.allowOverride && !!res.input && !res.required
+    );
+  });
+  protected readonly showEditor = computed(
+    () => !this.canCollapse() || this.expanded()
+  );
+  protected readonly summary = computed(() => {
+    const state = this.fieldState();
+    return (
+      state.displayName ||
+      state.value ||
+      formatResolvedTestBuildBadge(state.resolution) ||
+      'Use preset default'
+    );
+  });
 
   @Input({required: true}) assignmentId = '';
   @Input({required: true}) presetId = '';
@@ -153,6 +181,13 @@ export class TestBuildFieldComponent implements OnChanges {
 
   constructor() {
     effect(() => {
+      const type =
+        this.showEditor() || this.hasValue()
+          ? this.driveInput()?.driveType
+          : '';
+      untracked(() => this.controller.setDriveType(type ?? ''));
+    });
+    effect(() => {
       const next = this.fieldState();
       if (!areTestBuildFieldStatesEqual(this.lastEmittedState, next)) {
         this.lastEmittedState = next;
@@ -189,6 +224,7 @@ export class TestBuildFieldComponent implements OnChanges {
   }
 
   protected onManualInput(event: Event): void {
+    this.expanded.set(true);
     this.emitUserValue((event.target as HTMLInputElement).value);
   }
 
