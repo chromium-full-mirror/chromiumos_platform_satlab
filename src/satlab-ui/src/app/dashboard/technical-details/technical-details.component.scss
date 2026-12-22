@@ -48,9 +48,6 @@ $mono-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .details-value {
-  // Seven and a half 18px lines: the cut-off line shows there is more.
-  max-height: 135px;
-  overflow-y: auto;
   color: #1f2328;
   line-height: 18px;
   white-space: pre-wrap;
