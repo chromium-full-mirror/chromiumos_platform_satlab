@@ -69,6 +69,8 @@ function makeResult(
     presetId: 'p-cts',
     buildLinks: [JOB],
     cliPreview: 'satlab run -suite cts',
+    resolvedTestBuild: '',
+    resolvedTestBuildName: '',
     ...overrides,
   };
 }

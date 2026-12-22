@@ -1,21 +1,37 @@
 import {Timestamp} from 'google-protobuf/google/protobuf/timestamp_pb';
 import {
+  toAndroidBuildInput,
   toAssignmentView,
   toDevicePresetsResponse,
+  toDriveArchiveInput,
+  toDriveFile,
   toLaunchAssignmentPresetsResult,
   toLaunchPresetResult,
   toPresetTab,
   toPresetTestBuild,
+  toPresetTestBuildInput,
+  toPresetTestBuildResolution,
   toPresetView,
   toProtoSelection,
+  toResolvedTestBuild,
+  toResolvedTestBuildSource,
+  toResolvePresetTestBuildsResponse,
+  toXtsPinVariant,
 } from './presets-proto-mapper';
 import {
+  AndroidBuildInput,
   AssignmentView,
+  DriveArchiveInput,
   GetDevicePresetsResponse,
   LaunchAssignmentPresetsRequest,
   LaunchAssignmentPresetsResponse,
   LaunchPresetResponse,
+  ListDriveResponse,
+  PresetTestBuildResolution,
   PresetView,
+  ResolvedTestBuild,
+  ResolvePresetTestBuildsResponse,
+  XtsPinVariant,
 } from './satlabrpc_pb';
 
 describe('presets-proto-mapper', () => {
@@ -123,12 +139,16 @@ describe('presets-proto-mapper', () => {
     const launchProto = new LaunchPresetResponse()
       .setPresetId('p-cts')
       .setBuildLinksList(['https://ci.chromium.org/ui/b/101'])
-      .setCliPreview('satlab run -desktop=true -cft=true');
+      .setCliPreview('satlab run -desktop=true -cft=true')
+      .setResolvedTestBuild('15200215')
+      .setResolvedTestBuildName('android-cts-15.zip');
 
     expect(toLaunchPresetResult(launchProto)).toEqual({
       presetId: 'p-cts',
       buildLinks: ['https://ci.chromium.org/ui/b/101'],
       cliPreview: 'satlab run -desktop=true -cft=true',
+      resolvedTestBuild: '15200215',
+      resolvedTestBuildName: 'android-cts-15.zip',
     });
 
     // Empty links have nothing to open or report and are dropped here, so no
@@ -156,6 +176,8 @@ describe('presets-proto-mapper', () => {
           presetId: 'p-cts',
           buildLinks: ['https://ci.chromium.org/ui/b/101'],
           cliPreview: 'satlab run -desktop=true -cft=true',
+          resolvedTestBuild: '15200215',
+          resolvedTestBuildName: 'android-cts-15.zip',
         },
       ],
       errors: ['p-gts: pool empty'],
@@ -268,9 +290,228 @@ describe('presets-proto-mapper', () => {
       presetId: '',
       buildLinks: [],
       cliPreview: '',
+      resolvedTestBuild: '',
+      resolvedTestBuildName: '',
     });
     expect(
       toLaunchAssignmentPresetsResult(new LaunchAssignmentPresetsResponse())
     ).toEqual({results: [], errors: [], skippedPresetIds: []});
+  });
+
+  it('maps all ResolvedTestBuild.Source enum values and falls back to UNKNOWN', () => {
+    expect(toResolvedTestBuildSource(ResolvedTestBuild.Source.NONE)).toBe(
+      'NONE'
+    );
+    expect(toResolvedTestBuildSource(ResolvedTestBuild.Source.PINNED)).toBe(
+      'PINNED'
+    );
+    expect(
+      toResolvedTestBuildSource(ResolvedTestBuild.Source.PINNED_MULTI_ARCH)
+    ).toBe('PINNED_MULTI_ARCH');
+    expect(
+      toResolvedTestBuildSource(ResolvedTestBuild.Source.TEST_BRANCH)
+    ).toBe('TEST_BRANCH');
+    expect(toResolvedTestBuildSource(ResolvedTestBuild.Source.OS_BUILD)).toBe(
+      'OS_BUILD'
+    );
+    expect(
+      toResolvedTestBuildSource(ResolvedTestBuild.Source.SOURCE_UNSPECIFIED)
+    ).toBe('UNKNOWN');
+    expect(toResolvedTestBuildSource(99 as ResolvedTestBuild.Source)).toBe(
+      'UNKNOWN'
+    );
+    expect(toResolvedTestBuildSource(-1 as ResolvedTestBuild.Source)).toBe(
+      'UNKNOWN'
+    );
+  });
+
+  it('maps XtsPinVariant and ResolvedTestBuild including undefined defaults', () => {
+    expect(toResolvedTestBuild(undefined)).toEqual({
+      source: 'UNKNOWN',
+      buildId: '',
+      displayName: '',
+      device: '',
+      branch: '',
+    });
+    expect(toResolvedTestBuild(new ResolvedTestBuild())).toEqual({
+      source: 'UNKNOWN',
+      buildId: '',
+      displayName: '',
+      device: '',
+      branch: '',
+    });
+    const variant = new XtsPinVariant()
+      .setArch('arm64')
+      .setTestBuild('drive-id-1')
+      .setTestBuildName('android-sts-arm64.zip');
+    expect(toXtsPinVariant(variant)).toEqual({
+      arch: 'arm64',
+      testBuild: 'drive-id-1',
+      testBuildName: 'android-sts-arm64.zip',
+    });
+  });
+
+  it('maps AndroidBuildInput and DriveArchiveInput with defensive array copies', () => {
+    const androidProto = new AndroidBuildInput()
+      .setTargetsList(['test_suites_x86_64'])
+      .setBranchLookupTargetsList(['brya-trunk_staging-userdebug'])
+      .setDefaultBranch('git_main-cts')
+      .setBranchLocked(true);
+    const android = toAndroidBuildInput(androidProto);
+    expect(android).toEqual({
+      kind: 'android_build',
+      targets: ['test_suites_x86_64'],
+      branchLookupTargets: ['brya-trunk_staging-userdebug'],
+      defaultBranch: 'git_main-cts',
+      branchLocked: true,
+    });
+    (android.targets as string[]).push('mutated');
+    (android.branchLookupTargets as string[]).push('mutated');
+    expect(androidProto.getTargetsList()).toEqual(['test_suites_x86_64']);
+    expect(androidProto.getBranchLookupTargetsList()).toEqual([
+      'brya-trunk_staging-userdebug',
+    ]);
+
+    const driveProto = new DriveArchiveInput()
+      .setDriveType('sts')
+      .setPinnedVariantsList([
+        new XtsPinVariant()
+          .setArch('x86_64')
+          .setTestBuild('id-x86')
+          .setTestBuildName('android-sts-x86_64.zip'),
+      ]);
+    expect(toDriveArchiveInput(driveProto)).toEqual({
+      kind: 'drive_archive',
+      driveType: 'sts',
+      pinnedVariants: [
+        {
+          arch: 'x86_64',
+          testBuild: 'id-x86',
+          testBuildName: 'android-sts-x86_64.zip',
+        },
+      ],
+    });
+  });
+
+  it('maps PresetTestBuildResolution oneof variants, defaults, and ResolvePresetTestBuildsResponse', () => {
+    const emptyRes = new PresetTestBuildResolution();
+    expect(toPresetTestBuildInput(emptyRes)).toBeNull();
+    expect(toPresetTestBuildResolution(emptyRes)).toEqual({
+      presetId: '',
+      suite: '',
+      defaultBuild: {
+        source: 'UNKNOWN',
+        buildId: '',
+        displayName: '',
+        device: '',
+        branch: '',
+      },
+      required: false,
+      allowOverride: false,
+      warnings: [],
+      input: null,
+    });
+
+    const ctsRes = new PresetTestBuildResolution()
+      .setPresetId('p-cts')
+      .setSuite('cts')
+      .setDefaultBuild(
+        new ResolvedTestBuild()
+          .setSource(ResolvedTestBuild.Source.PINNED)
+          .setBuildId('15300001')
+          .setDisplayName('')
+          .setDevice('brya')
+          .setBranch('git_main-cts')
+      )
+      .setRequired(false)
+      .setAllowOverride(true)
+      .setWarningsList(['fallback branch used'])
+      .setAndroidBuild(
+        new AndroidBuildInput()
+          .setTargetsList(['test_suites_x86_64'])
+          .setBranchLookupTargetsList(['brya-userdebug'])
+          .setDefaultBranch('git_main-cts')
+          .setBranchLocked(false)
+      );
+
+    const gtsRes = new PresetTestBuildResolution()
+      .setPresetId('p-gts')
+      .setSuite('gts')
+      .setDefaultBuild(
+        new ResolvedTestBuild()
+          .setSource(ResolvedTestBuild.Source.NONE)
+          .setDevice('brya')
+      )
+      .setRequired(true)
+      .setAllowOverride(true)
+      .setDriveArchive(new DriveArchiveInput().setDriveType('gts'));
+
+    const mapped = toResolvePresetTestBuildsResponse(
+      new ResolvePresetTestBuildsResponse().setItemsList([ctsRes, gtsRes])
+    );
+    expect(mapped).toEqual([
+      {
+        presetId: 'p-cts',
+        suite: 'cts',
+        defaultBuild: {
+          source: 'PINNED',
+          buildId: '15300001',
+          displayName: '',
+          device: 'brya',
+          branch: 'git_main-cts',
+        },
+        required: false,
+        allowOverride: true,
+        warnings: ['fallback branch used'],
+        input: {
+          kind: 'android_build',
+          targets: ['test_suites_x86_64'],
+          branchLookupTargets: ['brya-userdebug'],
+          defaultBranch: 'git_main-cts',
+          branchLocked: false,
+        },
+      },
+      {
+        presetId: 'p-gts',
+        suite: 'gts',
+        defaultBuild: {
+          source: 'NONE',
+          buildId: '',
+          displayName: '',
+          device: 'brya',
+          branch: '',
+        },
+        required: true,
+        allowOverride: true,
+        warnings: [],
+        input: {
+          kind: 'drive_archive',
+          driveType: 'gts',
+          pinnedVariants: [],
+        },
+      },
+    ]);
+
+    // Defensive copy of warnings array.
+    (mapped[0].warnings as string[]).push('mutated');
+    expect(ctsRes.getWarningsList()).toEqual(['fallback branch used']);
+
+    expect(
+      toResolvePresetTestBuildsResponse(new ResolvePresetTestBuildsResponse())
+    ).toEqual([]);
+  });
+
+  it('maps ListDriveResponse.File to IDriveFile', () => {
+    expect(
+      toDriveFile(
+        new ListDriveResponse.File()
+          .setId('file-1')
+          .setName('android-gts-12.zip')
+      )
+    ).toEqual({id: 'file-1', name: 'android-gts-12.zip'});
+    expect(toDriveFile(new ListDriveResponse.File())).toEqual({
+      id: '',
+      name: '',
+    });
   });
 });

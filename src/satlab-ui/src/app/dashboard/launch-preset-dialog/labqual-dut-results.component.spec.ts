@@ -245,6 +245,8 @@ describe('LabqualDutResultsComponent', () => {
             'javascript:alert(1)',
           ],
           cliPreview: 'shivas labqual dut-3',
+          resolvedTestBuild: '',
+          resolvedTestBuildName: '',
         },
       },
       {
@@ -567,6 +569,8 @@ describe('LabqualDutResultsComponent', () => {
             presetId: 'p-lq',
             buildLinks: [SCHEDUKE_DUT1],
             cliPreview: 'shivas labqual dut-1',
+            resolvedTestBuild: '',
+            resolvedTestBuildName: '',
           },
         },
         {dutHostname: 'dut-2', state: 'launching'},
@@ -612,6 +616,8 @@ describe('LabqualDutResultsComponent', () => {
           presetId: 'p-lq',
           buildLinks: [SCHEDUKE_DUT1],
           cliPreview: 'shivas labqual dut-1',
+          resolvedTestBuild: '',
+          resolvedTestBuildName: '',
         },
       },
       {
@@ -621,6 +627,8 @@ describe('LabqualDutResultsComponent', () => {
           presetId: 'p-lq',
           buildLinks: [SCHEDUKE_DUT2],
           cliPreview: 'shivas labqual dut-2',
+          resolvedTestBuild: '',
+          resolvedTestBuildName: '',
         },
       },
     ]);
@@ -670,6 +678,8 @@ describe('LabqualDutResultsComponent', () => {
           presetId: 'p-lq',
           buildLinks: [SCHEDUKE_DUT1, SCHEDUKE_DUT1],
           cliPreview: 'shivas labqual dut-1',
+          resolvedTestBuild: '',
+          resolvedTestBuildName: '',
         },
       },
     ]);
@@ -685,6 +695,8 @@ describe('LabqualDutResultsComponent', () => {
           presetId: 'p-lq',
           buildLinks: [SCHEDUKE_DUT1, SCHEDUKE_DUT1],
           cliPreview: 'shivas labqual dut-1',
+          resolvedTestBuild: '',
+          resolvedTestBuildName: '',
         },
       },
     ]);

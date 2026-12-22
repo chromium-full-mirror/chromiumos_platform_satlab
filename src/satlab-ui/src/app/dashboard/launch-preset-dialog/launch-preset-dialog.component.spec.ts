@@ -140,6 +140,8 @@ function makeResult(
     presetId: 'p-cts',
     buildLinks: [],
     cliPreview: 'satlab run -pool=pool-a',
+    resolvedTestBuild: '',
+    resolvedTestBuildName: '',
     ...overrides,
   };
 }

@@ -89,6 +89,8 @@ describe('PresetsDashboardService', () => {
       presetId: 'p-1',
       buildLinks: ['https://ci.chromium.org/ui/b/99'],
       cliPreview: 'satlab run ...',
+      resolvedTestBuild: '',
+      resolvedTestBuildName: '',
     };
     rpcSpy.launchPreset.and.resolveTo(response);
 
@@ -155,6 +157,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-1',
         buildLinks: [],
         cliPreview: '',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       });
       rpcSpy.launchAssignmentPresets.and.resolveTo({
         results: [],
@@ -438,6 +442,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-lq',
         buildLinks: ['https://ci.chromium.org/ui/b/1'],
         cliPreview: 'shivas labqual dut-1',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       };
       d1.resolve(res1);
       await Promise.resolve();
@@ -464,6 +470,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-lq',
         buildLinks: ['https://ci.chromium.org/ui/b/2'],
         cliPreview: 'shivas labqual dut-2',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       };
       d2.resolve(res2);
       await Promise.resolve();
@@ -482,6 +490,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-lq',
         buildLinks: ['https://ci.chromium.org/ui/b/2'],
         cliPreview: 'shivas labqual dut-2',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       };
       rpcSpy.launchPreset.and.returnValues(
         Promise.reject({code: 4, message: 'deadline exceeded'}),
@@ -515,6 +525,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-lq',
         buildLinks: ['https://ci.chromium.org/ui/b/2'],
         cliPreview: 'shivas labqual dut-2',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       };
       rpcSpy.launchPreset.and.returnValues(
         Promise.reject({
@@ -552,6 +564,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-lq',
         buildLinks: ['https://ci.chromium.org/ui/b/1'],
         cliPreview: 'shivas labqual dut-1',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       };
       rpcSpy.launchPreset.and.returnValues(
         Promise.resolve(res1),
@@ -619,7 +633,13 @@ describe('PresetsDashboardService', () => {
         ])
         .subscribe(rows => snapshots.push(rows));
       sub2.unsubscribe();
-      d1.resolve({presetId: 'p-lq', buildLinks: [], cliPreview: ''});
+      d1.resolve({
+        presetId: 'p-lq',
+        buildLinks: [],
+        cliPreview: '',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
+      });
       await Promise.resolve();
       await Promise.resolve();
       expect(rpcSpy.launchPreset).toHaveBeenCalledTimes(1);
@@ -645,6 +665,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-lq',
         buildLinks: [],
         cliPreview: '',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       });
       let completedAfterUnsub = false;
       const obs4$ = service.launchPresetSequentially(
@@ -672,6 +694,8 @@ describe('PresetsDashboardService', () => {
         presetId: 'p-lq',
         buildLinks: [],
         cliPreview: '',
+        resolvedTestBuild: '',
+        resolvedTestBuildName: '',
       };
       const step2$ = new Subject<ILaunchPresetResult>();
       spyOn(service, 'launchPreset').and.returnValues(

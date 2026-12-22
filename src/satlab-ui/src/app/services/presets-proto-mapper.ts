@@ -1,20 +1,35 @@
 import {
   AssignmentSelection,
+  IAndroidBuildInput,
   IAssignmentView,
   IDevicePresetsResponse,
+  IDriveArchiveInput,
+  IDriveFile,
   ILaunchAssignmentPresetsResult,
   ILaunchPresetResult,
+  IPresetTestBuildInput,
+  IPresetTestBuildResolution,
   IPresetView,
+  IResolvedTestBuild,
+  IXtsPinVariant,
   PresetTab,
   PresetTestBuild,
+  ResolvedTestBuildSource,
 } from '../models/presets';
 import {
+  AndroidBuildInput,
   AssignmentView,
+  DriveArchiveInput,
   GetDevicePresetsResponse,
   LaunchAssignmentPresetsRequest,
   LaunchAssignmentPresetsResponse,
   LaunchPresetResponse,
+  ListDriveResponse,
+  PresetTestBuildResolution,
   PresetView,
+  ResolvedTestBuild,
+  ResolvePresetTestBuildsResponse,
+  XtsPinVariant,
 } from './satlabrpc_pb';
 
 export function toPresetTab(tab: PresetView.Tab): PresetTab {
@@ -110,6 +125,8 @@ export function toLaunchPresetResult(
     // result view renders a chip or a Technical details row for it.
     buildLinks: proto.getBuildLinksList().filter(link => link.trim() !== ''),
     cliPreview: proto.getCliPreview(),
+    resolvedTestBuild: proto.getResolvedTestBuild(),
+    resolvedTestBuildName: proto.getResolvedTestBuildName(),
   };
 }
 
@@ -120,5 +137,119 @@ export function toLaunchAssignmentPresetsResult(
     results: proto.getResultsList().map(toLaunchPresetResult),
     errors: proto.getErrorsList(),
     skippedPresetIds: proto.getSkippedPresetIdsList(),
+  };
+}
+
+export function toResolvedTestBuildSource(
+  source: ResolvedTestBuild.Source
+): ResolvedTestBuildSource {
+  switch (source) {
+    case ResolvedTestBuild.Source.NONE:
+      return 'NONE';
+    case ResolvedTestBuild.Source.PINNED:
+      return 'PINNED';
+    case ResolvedTestBuild.Source.PINNED_MULTI_ARCH:
+      return 'PINNED_MULTI_ARCH';
+    case ResolvedTestBuild.Source.TEST_BRANCH:
+      return 'TEST_BRANCH';
+    case ResolvedTestBuild.Source.OS_BUILD:
+      return 'OS_BUILD';
+    default:
+      return 'UNKNOWN';
+  }
+}
+
+export function toXtsPinVariant(proto: XtsPinVariant): IXtsPinVariant {
+  return {
+    arch: proto.getArch(),
+    testBuild: proto.getTestBuild(),
+    testBuildName: proto.getTestBuildName(),
+  };
+}
+
+export function toResolvedTestBuild(
+  proto?: ResolvedTestBuild
+): IResolvedTestBuild {
+  if (!proto) {
+    return {
+      source: 'UNKNOWN',
+      buildId: '',
+      displayName: '',
+      device: '',
+      branch: '',
+    };
+  }
+  return {
+    source: toResolvedTestBuildSource(proto.getSource()),
+    buildId: proto.getBuildId(),
+    displayName: proto.getDisplayName(),
+    device: proto.getDevice(),
+    branch: proto.getBranch(),
+  };
+}
+
+export function toAndroidBuildInput(
+  proto: AndroidBuildInput
+): IAndroidBuildInput {
+  return {
+    kind: 'android_build',
+    targets: [...proto.getTargetsList()],
+    branchLookupTargets: [...proto.getBranchLookupTargetsList()],
+    defaultBranch: proto.getDefaultBranch(),
+    branchLocked: proto.getBranchLocked(),
+  };
+}
+
+export function toDriveArchiveInput(
+  proto: DriveArchiveInput
+): IDriveArchiveInput {
+  return {
+    kind: 'drive_archive',
+    driveType: proto.getDriveType(),
+    pinnedVariants: proto.getPinnedVariantsList().map(toXtsPinVariant),
+  };
+}
+
+export function toPresetTestBuildInput(
+  proto: PresetTestBuildResolution
+): IPresetTestBuildInput | null {
+  switch (proto.getInputCase()) {
+    case PresetTestBuildResolution.InputCase.ANDROID_BUILD: {
+      const android = proto.getAndroidBuild();
+      return android ? toAndroidBuildInput(android) : null;
+    }
+    case PresetTestBuildResolution.InputCase.DRIVE_ARCHIVE: {
+      const drive = proto.getDriveArchive();
+      return drive ? toDriveArchiveInput(drive) : null;
+    }
+    default:
+      return null;
+  }
+}
+
+export function toPresetTestBuildResolution(
+  proto: PresetTestBuildResolution
+): IPresetTestBuildResolution {
+  return {
+    presetId: proto.getPresetId(),
+    suite: proto.getSuite(),
+    defaultBuild: toResolvedTestBuild(proto.getDefaultBuild()),
+    required: proto.getRequired(),
+    allowOverride: proto.getAllowOverride(),
+    warnings: [...proto.getWarningsList()],
+    input: toPresetTestBuildInput(proto),
+  };
+}
+
+export function toResolvePresetTestBuildsResponse(
+  proto: ResolvePresetTestBuildsResponse
+): IPresetTestBuildResolution[] {
+  return proto.getItemsList().map(toPresetTestBuildResolution);
+}
+
+export function toDriveFile(proto: ListDriveResponse.File): IDriveFile {
+  return {
+    id: proto.getId(),
+    name: proto.getName(),
   };
 }

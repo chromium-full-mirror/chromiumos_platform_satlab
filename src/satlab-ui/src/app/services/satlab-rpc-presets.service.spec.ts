@@ -299,12 +299,16 @@ describe('SatlabRpcService presets RPCs', () => {
           .setPresetId('p-1')
           .setBuildLinksList(['https://ci.chromium.org/ui/b/1'])
           .setCliPreview('satlab run -suite cts')
+          .setResolvedTestBuild('15300001')
+          .setResolvedTestBuildName('android-cts-15.zip')
       );
 
       expect(await service.launchPreset(minimal)).toEqual({
         presetId: 'p-1',
         buildLinks: ['https://ci.chromium.org/ui/b/1'],
         cliPreview: 'satlab run -suite cts',
+        resolvedTestBuild: '15300001',
+        resolvedTestBuildName: 'android-cts-15.zip',
       });
     });
 
@@ -447,6 +451,8 @@ describe('SatlabRpcService presets RPCs', () => {
             presetId: 'p-1',
             buildLinks: ['https://ci.chromium.org/ui/b/1'],
             cliPreview: 'satlab run',
+            resolvedTestBuild: '',
+            resolvedTestBuildName: '',
           },
         ],
         errors: ['p-2: pool empty'],

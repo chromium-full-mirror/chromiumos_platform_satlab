@@ -520,6 +520,8 @@ describe('RunAllDialogComponent', () => {
               '  https://ci.chromium.org/ui/p/chromeos/builders/test_runner/test_runner/b8723419901  ',
             ],
             cliPreview: 'satlab run ...',
+            resolvedTestBuild: '',
+            resolvedTestBuildName: '',
           },
         ],
         errors: ['p-gts: no idle DUTs matching pool pool-main'],
@@ -1669,7 +1671,15 @@ describe('RunAllDialogComponent', () => {
       dashboardSpy.launchAssignmentPresets.and.returnValue(
         of(
           makeResult({
-            results: [{presetId: 'p-cts', buildLinks: [], cliPreview: ''}],
+            results: [
+              {
+                presetId: 'p-cts',
+                buildLinks: [],
+                cliPreview: '',
+                resolvedTestBuild: '',
+                resolvedTestBuildName: '',
+              },
+            ],
           })
         )
       );
@@ -1699,7 +1709,15 @@ describe('RunAllDialogComponent', () => {
 
       launchWith(
         makeResult({
-          results: [{presetId: 'p-cts', buildLinks: [], cliPreview: ''}],
+          results: [
+            {
+              presetId: 'p-cts',
+              buildLinks: [],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
           skippedPresetIds: ['p-labqual', 'p-wifi', 'p-future', 'p-gts'],
         })
       );
@@ -1730,7 +1748,15 @@ describe('RunAllDialogComponent', () => {
     it('counts a server-skipped preset the dialog expected to run as to run individually', async () => {
       await renderResult(
         makeResult({
-          results: [{presetId: 'p-cts', buildLinks: [], cliPreview: ''}],
+          results: [
+            {
+              presetId: 'p-cts',
+              buildLinks: [],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
           skippedPresetIds: ['p-gts'],
         })
       );
@@ -1820,6 +1846,8 @@ describe('RunAllDialogComponent', () => {
                   'https://ci.chromium.org/ui/b/8723419901234567891',
                 ],
                 cliPreview: 'satlab run -suite cts',
+                resolvedTestBuild: '',
+                resolvedTestBuildName: '',
               },
             ],
             errors: ['p-gts: duplicate preset_id'],
@@ -1860,7 +1888,15 @@ describe('RunAllDialogComponent', () => {
     it('shows the failed count without excluded counts when only failures happened', async () => {
       await renderResult(
         makeResult({
-          results: [{presetId: 'p-a', buildLinks: [], cliPreview: ''}],
+          results: [
+            {
+              presetId: 'p-a',
+              buildLinks: [],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
           errors: ['p-b: pool empty'],
         }),
         makeAssignment({presets: noOsPresets()})
@@ -1901,7 +1937,15 @@ describe('RunAllDialogComponent', () => {
     it('hides skipped sections when nothing was skipped', async () => {
       await renderResult(
         makeResult({
-          results: [{presetId: 'p-cts', buildLinks: [], cliPreview: ''}],
+          results: [
+            {
+              presetId: 'p-cts',
+              buildLinks: [],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
         }),
         makeAssignment({
           presets: [
@@ -1941,6 +1985,8 @@ describe('RunAllDialogComponent', () => {
               presetId: 'p-cts',
               buildLinks: ['https://example.com/builds/42', insecure, script],
               cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
             },
           ],
         })
@@ -1989,7 +2035,15 @@ describe('RunAllDialogComponent', () => {
       const url = 'https://ci.chromium.org/b/8723419901';
       await renderResult(
         makeResult({
-          results: [{presetId: 'p-cts', buildLinks: [url], cliPreview: ''}],
+          results: [
+            {
+              presetId: 'p-cts',
+              buildLinks: [url],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
         })
       );
 
@@ -2023,11 +2077,19 @@ describe('RunAllDialogComponent', () => {
       await renderResult(
         makeResult({
           results: [
-            {presetId: 'p-gts', buildLinks: [gtsUrl], cliPreview: ''},
+            {
+              presetId: 'p-gts',
+              buildLinks: [gtsUrl],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
             {
               presetId: 'p-cts',
               buildLinks: [`  ${ctsUrl}  `, '   ', ''],
               cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
             },
           ],
         })
@@ -2044,7 +2106,15 @@ describe('RunAllDialogComponent', () => {
         'https://chromeos-swarming.appspot.com/tasklist?f=scheduke-admin-task:42';
       await renderResult(
         makeResult({
-          results: [{presetId: 'p-cts', buildLinks: [taskUrl], cliPreview: ''}],
+          results: [
+            {
+              presetId: 'p-cts',
+              buildLinks: [taskUrl],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
         })
       );
 
@@ -2199,7 +2269,15 @@ describe('RunAllDialogComponent', () => {
     it('keeps the result body inside .dialog-main with Technical details as the last element after it', async () => {
       await renderResult(
         makeResult({
-          results: [{presetId: 'p-cts', buildLinks: [], cliPreview: 'run'}],
+          results: [
+            {
+              presetId: 'p-cts',
+              buildLinks: [],
+              cliPreview: 'run',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
           errors: ['p-gts: pool empty'],
         })
       );
@@ -2633,7 +2711,15 @@ describe('RunAllDialogComponent', () => {
 
       launchWith(
         makeResult({
-          results: [{presetId: 'p-cts', buildLinks: [], cliPreview: ''}],
+          results: [
+            {
+              presetId: 'p-cts',
+              buildLinks: [],
+              cliPreview: '',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
+            },
+          ],
         })
       );
 
@@ -2967,6 +3053,8 @@ describe('RunAllDialogComponent', () => {
               presetId: 'p-1',
               buildLinks: ['  https://ci.chromium.org/b/123  '],
               cliPreview: 'satlab run test -pool pool-main',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
             },
             {
               presetId: 'p-0',
@@ -2975,6 +3063,8 @@ describe('RunAllDialogComponent', () => {
                 'https://ci.chromium.org/b/456',
               ],
               cliPreview: 'satlab run suite -pool pool-main',
+              resolvedTestBuild: '',
+              resolvedTestBuildName: '',
             },
           ],
           errors: [rawError, 'pool is required', 'p-ghost: no such preset'],

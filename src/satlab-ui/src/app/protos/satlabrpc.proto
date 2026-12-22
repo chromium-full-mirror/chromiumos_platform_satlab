@@ -160,6 +160,24 @@ service SatlabRpcService {
   // - INTERNAL: unexpected internal failure.
   rpc LaunchAssignmentPresets(LaunchAssignmentPresetsRequest)
       returns (LaunchAssignmentPresetsResponse);
+  // Resolves the effective default test build, requirement state, and input
+  // configuration for presets of an assignment against the given os_build.
+  // Non-blocking per-preset lookup failures (such as pin or branch lookup
+  // errors) are returned in PresetTestBuildResolution.warnings rather than
+  // failing the RPC.
+  //
+  // Status codes:
+  // - INVALID_ARGUMENT: nil request, missing assignment_id, empty preset_id, or
+  //   invalid os_build (an Android build ID).
+  // - NOT_FOUND: assignment_id or a requested preset_id not found.
+  // - FAILED_PRECONDITION: the presets engine or a host service the preset
+  //   needs is not available on this host (e.g. missing credentials).
+  // - UNAVAILABLE: assignments could not be fetched and no cached copy is
+  //   available.
+  // - CANCELLED / DEADLINE_EXCEEDED: caller context cancelled or timed out.
+  // - INTERNAL: unexpected internal failure.
+  rpc ResolvePresetTestBuilds(ResolvePresetTestBuildsRequest)
+      returns (ResolvePresetTestBuildsResponse);
 }
 
 message ListBuildTargetsRequest {
@@ -2127,7 +2145,7 @@ message LaunchPresetRequest {
   string firmware_version = 8;
 }
 
-// NEXT_TAG = 4
+// NEXT_TAG = 6
 message LaunchPresetResponse {
   repeated string build_links = 1;
   // Human-readable CLI preview (`satlab run ...` or `shivas labqual ...`)
@@ -2136,12 +2154,18 @@ message LaunchPresetResponse {
   // ID of the launched preset (identifies each item in
   // LaunchAssignmentPresetsResponse.results).
   string preset_id = 3;
+  // Effective test build ID used for the launch (Android build ID or Google
+  // Drive file ID) after resolution; empty when no explicit test build applies.
+  string resolved_test_build = 4;
+  // Human-readable name for resolved_test_build when distinct from its ID
+  // (e.g. Drive archive filename); empty otherwise.
+  string resolved_test_build_name = 5;
 }
 
 // Runs eligible presets of one assignment ("Run all", an explicit subset
 // selected from the checklist via `preset_ids`, or in Phase 2 "Run pending
 // and incomplete").
-// NEXT_TAG = 7
+// NEXT_TAG = 8
 message LaunchAssignmentPresetsRequest {
   // NEXT_TAG = 3
   enum Selection {
@@ -2170,6 +2194,20 @@ message LaunchAssignmentPresetsRequest {
   // unknown IDs are reported in errors, and non-bulk-eligible selected IDs are
   // reported in skipped_preset_ids. When empty, `selection` applies.
   repeated string preset_ids = 6;
+  // Optional per-preset test build overrides keyed by preset_id. Each
+  // TestBuildOverride is applied using the same validation and flag
+  // rewriting rules as the matching LaunchPresetRequest fields; supplying
+  // a non-empty test_build for a preset that requires a test build allows
+  // launching it in bulk instead of reporting it in skipped_preset_ids.
+  map<string, TestBuildOverride> test_build_overrides = 7;
+}
+
+// Per-preset test build override for LaunchAssignmentPresetsRequest.
+// NEXT_TAG = 2
+message TestBuildOverride {
+  // Android build ID or Google Drive file ID; same semantics as
+  // LaunchPresetRequest.test_build.
+  string test_build = 1;
 }
 
 // NEXT_TAG = 4
@@ -2181,8 +2219,108 @@ message LaunchAssignmentPresetsResponse {
   // other eligible presets still launch.
   repeated string errors = 2;
   // Presets that must be launched individually (LabQual, SINGLE_DUT,
-  // test_build == REQUIRED) or are not launchable.
+  // test_build == REQUIRED without an override in test_build_overrides)
+  // or are not launchable.
   repeated string skipped_preset_ids = 3;
+}
+
+// NEXT_TAG = 4
+message ResolvePresetTestBuildsRequest {
+  // Required. Assignment ID whose presets are resolved.
+  string assignment_id = 1;
+  // Optional subset of preset IDs to resolve. Empty resolves all launchable
+  // satlab_run presets in checklist order.
+  repeated string preset_ids = 2;
+  // Optional effective OS build (an Android build ID); empty falls back to the
+  // assignment cycle's os_build.
+  string os_build = 3;
+}
+
+// NEXT_TAG = 2
+message ResolvePresetTestBuildsResponse {
+  // Resolved test build metadata for each requested or eligible preset.
+  repeated PresetTestBuildResolution items = 1;
+}
+
+// Resolved test build defaults and picker configuration for one preset.
+// NEXT_TAG = 9
+message PresetTestBuildResolution {
+  string preset_id = 1;
+  // Detected suite slug (e.g. "cts", "gts", "sts", "vts"); empty for non-xTS.
+  string suite = 2;
+  // Effective default resolved for the requested os_build.
+  ResolvedTestBuild default_build = 3;
+  // True when launching with an empty test_build would fail validation.
+  bool required = 4;
+  // True when the caller may supply an explicit test_build override.
+  bool allow_override = 5;
+  // Non-blocking lookup warnings (e.g. GCS/ABAPI timeout or missing pin);
+  // do not use for programmatic decisions.
+  repeated string warnings = 6;
+  // Input configuration for choosing a test build; unset when not editable.
+  oneof input {
+    AndroidBuildInput android_build = 7;
+    DriveArchiveInput drive_archive = 8;
+  }
+}
+
+// Effective default test build and structured provenance (no pre-baked UI prose
+// on the wire; clients format display copy from these fields).
+// NEXT_TAG = 6
+message ResolvedTestBuild {
+  // NEXT_TAG = 6
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    // No default test build applies or could be resolved.
+    NONE = 1;
+    // Resolved from a single pinned xTS entry (Android build or Drive zip).
+    PINNED = 2;
+    // Resolved from a multi-arch pinned xTS entry (see
+    // DriveArchiveInput.pinned_variants).
+    PINNED_MULTI_ARCH = 3;
+    // Resolved from the preset's -test-branch flag.
+    TEST_BRANCH = 4;
+    // Inherits the effective os_build.
+    OS_BUILD = 5;
+  }
+
+  Source source = 1;
+  // Canonical ID passed to -test-build (Android build ID or Drive file ID);
+  // empty when no single concrete build ID applies.
+  string build_id = 2;
+  // Human-readable name when distinct from build_id (e.g. Drive zip filename).
+  string display_name = 3;
+  // Device name derived for pin lookup; empty when not applicable.
+  string device = 4;
+  // Android Build branch associated with the resolved build; empty when not
+  // applicable.
+  string branch = 5;
+}
+
+// Input configuration for choosing an Android Build test build override.
+// NEXT_TAG = 5
+message AndroidBuildInput {
+  // Targets passed to ListAndroidBuilds when listing selectable test builds.
+  repeated string targets = 1;
+  // Targets passed to ListAndroidBranches when discovering available branches
+  // (may differ from targets for test-suite targets).
+  repeated string branch_lookup_targets = 2;
+  // Default Android Build branch to preselect; empty if none.
+  string default_branch = 3;
+  // True when the UI must keep overrides on default_branch and disallow
+  // branch switching. False when branch switching is permitted (including
+  // presets carrying -test-branch, whose -test-branch flag is stripped on
+  // an explicit -test-build override).
+  bool branch_locked = 4;
+}
+
+// Input configuration for choosing a Google Drive test archive override.
+// NEXT_TAG = 3
+message DriveArchiveInput {
+  // Shared Drive subfolder passed to ListDrive.type (e.g. "gts", "sts").
+  string drive_type = 1;
+  // Recommended per-architecture variants when a multi-arch pin applies.
+  repeated XtsPinVariant pinned_variants = 2;
 }
 
 // NEXT_TAG = 3

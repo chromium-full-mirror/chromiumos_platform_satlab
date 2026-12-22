@@ -17,6 +17,14 @@ export type PresetTab =
 
 export type PresetTestBuild = 'NONE' | 'OPTIONAL' | 'REQUIRED' | 'UNKNOWN';
 
+export type ResolvedTestBuildSource =
+  | 'NONE'
+  | 'PINNED'
+  | 'PINNED_MULTI_ARCH'
+  | 'TEST_BRANCH'
+  | 'OS_BUILD'
+  | 'UNKNOWN';
+
 export type AssignmentSelection = 'ALL' | 'PENDING_AND_INCOMPLETE';
 
 export interface IPresetView {
@@ -96,6 +104,96 @@ export interface ILaunchPresetResult {
   readonly presetId: string;
   readonly buildLinks: readonly string[];
   readonly cliPreview: string;
+  /**
+   * Effective test build ID used for the launch (Android build ID or Drive file
+   * ID) after resolution; empty when no explicit test build applies.
+   */
+  readonly resolvedTestBuild: string;
+  /**
+   * Human-readable name for `resolvedTestBuild` when distinct from its ID (e.g.
+   * Drive archive filename); empty otherwise.
+   */
+  readonly resolvedTestBuildName: string;
+}
+
+export interface IXtsPinVariant {
+  readonly arch: string;
+  /** Drive file ID. */
+  readonly testBuild: string;
+  readonly testBuildName: string;
+}
+
+export interface IResolvedTestBuild {
+  readonly source: ResolvedTestBuildSource;
+  /**
+   * Canonical ID passed to `-test-build` (Android build ID or Drive file ID);
+   * empty when no single concrete build ID applies.
+   */
+  readonly buildId: string;
+  /** Human-readable name when distinct from `buildId` (e.g. Drive zip filename). */
+  readonly displayName: string;
+  /** Device name derived for pin lookup; empty when not applicable. */
+  readonly device: string;
+  /** Android Build branch associated with the resolved build; empty if none. */
+  readonly branch: string;
+}
+
+export interface IAndroidBuildInput {
+  readonly kind: 'android_build';
+  readonly targets: readonly string[];
+  readonly branchLookupTargets: readonly string[];
+  readonly defaultBranch: string;
+  /**
+   * True when overrides must stay on `defaultBranch`. False permits branch
+   * switching, including for presets whose `-test-branch` flag is removed
+   * on an explicit `-test-build` override.
+   */
+  readonly branchLocked: boolean;
+}
+
+export interface IDriveArchiveInput {
+  readonly kind: 'drive_archive';
+  /** Shared Drive subfolder passed to `ListDrive.type` (e.g. "gts", "sts"). */
+  readonly driveType: string;
+  /** Recommended per-architecture variants when a multi-arch pin applies. */
+  readonly pinnedVariants: readonly IXtsPinVariant[];
+}
+
+export type IPresetTestBuildInput = IAndroidBuildInput | IDriveArchiveInput;
+
+export interface IPresetTestBuildResolution {
+  readonly presetId: string;
+  /** Detected suite slug (e.g. "cts", "gts", "sts", "vts"); empty for non-xTS. */
+  readonly suite: string;
+  /** Effective default resolved for the requested `osBuild`. */
+  readonly defaultBuild: IResolvedTestBuild;
+  /** True when launching with an empty `testBuild` would fail validation. */
+  readonly required: boolean;
+  /** True when the caller may supply an explicit `testBuild` override. */
+  readonly allowOverride: boolean;
+  /** Non-blocking lookup warnings; do not use for programmatic decisions. */
+  readonly warnings: readonly string[];
+  /** Input configuration for choosing a test build; null when not editable. */
+  readonly input: IPresetTestBuildInput | null;
+}
+
+export interface IResolvePresetTestBuildsParams {
+  readonly assignmentId: string;
+  /**
+   * Optional subset of preset IDs to resolve; empty resolves all launchable
+   * `satlab_run` presets in checklist order.
+   */
+  readonly presetIds?: readonly string[];
+  /**
+   * Optional effective OS build (Android build ID); empty falls back to the
+   * assignment cycle's `osBuild`.
+   */
+  readonly osBuild?: string;
+}
+
+export interface IDriveFile {
+  readonly id: string;
+  readonly name: string;
 }
 
 export interface ILaunchAssignmentPresetsParams {

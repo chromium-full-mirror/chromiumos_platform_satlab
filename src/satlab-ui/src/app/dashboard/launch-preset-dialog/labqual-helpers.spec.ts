@@ -105,7 +105,13 @@ describe('labqual-helpers', () => {
     expect(
       computeLaunchDialogTitle(
         'LQ',
-        {presetId: 'p', buildLinks: [], cliPreview: ''},
+        {
+          presetId: 'p',
+          buildLinks: [],
+          cliPreview: '',
+          resolvedTestBuild: '',
+          resolvedTestBuildName: '',
+        },
         [],
         false
       )
@@ -426,7 +432,13 @@ describe('labqual-helpers', () => {
       isLabqualRetryDisabled(false, withoutPending, false, false)
     ).toBeFalse();
 
-    const res = {presetId: 'p', buildLinks: [], cliPreview: 'shivas'};
+    const res = {
+      presetId: 'p',
+      buildLinks: [],
+      cliPreview: 'shivas',
+      resolvedTestBuild: '',
+      resolvedTestBuildName: '',
+    };
     expect(markDutLaunched(withoutPending, 'd2', res)).toEqual([
       {dutHostname: 'd1', state: 'launched'},
       {dutHostname: 'd2', state: 'launched', result: res},
