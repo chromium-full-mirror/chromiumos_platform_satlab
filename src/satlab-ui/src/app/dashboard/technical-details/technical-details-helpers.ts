@@ -24,6 +24,7 @@ export interface ITechnicalDetailRow {
  */
 export interface ILaunchOutcome {
   readonly qualifier?: string;
+  readonly resolvedTestBuild?: string;
   readonly command?: string;
   /** Raw job links as returned by the server. */
   readonly buildLinks?: readonly string[];
@@ -75,6 +76,25 @@ export function formatFirmwareTechnicalDetail(
       : `${override} (overrides Satlab stable firmware)`;
   }
   return checklist ? `${checklist} (from checklist)` : 'Satlab stable firmware';
+}
+
+/**
+ * Formats a resolved test build ID and optional distinct display name (e.g.
+ * `android-gts-12.zip (1aBc...)`), or `''` when neither is present.
+ */
+export function formatResolvedTestBuildDetail(
+  buildId: string | null | undefined,
+  displayName: string | null | undefined
+): string {
+  const id = trimText(buildId);
+  const name = trimText(displayName);
+  if (!id && !name) {
+    return '';
+  }
+  if (name && id && name !== id) {
+    return `${name} (${id})`;
+  }
+  return name || id;
 }
 
 function joinParts(parts: readonly string[]): string {
@@ -192,6 +212,7 @@ export function buildTechnicalDetailRows(
       label: 'Concurrency',
       value: throttled ? `Up to ${RUN_ALL_CONCURRENCY} presets at a time` : '',
     },
+    ...outcomeRows('Test build', outcomes, o => [o.resolvedTestBuild ?? '']),
     ...outcomeRows('Command', outcomes, o => [o.command ?? '']),
     ...outcomeRows('Job link', outcomes, o => linksOf(o, true)),
     ...outcomeRows('Error', outcomes, o => [o.error ?? '']),
@@ -222,6 +243,10 @@ export function buildPresetLaunchDetails(
     firmwareOverride: state.firmwareOverride,
     outcomes: [
       {
+        resolvedTestBuild: formatResolvedTestBuildDetail(
+          state.result?.resolvedTestBuild,
+          state.result?.resolvedTestBuildName
+        ),
         command: state.result?.cliPreview,
         buildLinks: state.result?.buildLinks,
         error: state.errorDetail,
@@ -277,6 +302,10 @@ export function buildRunAllDetails(
       {error: state.errorDetail},
       ...(state.result?.results ?? []).map(item => ({
         qualifier: nameOf(item.presetId),
+        resolvedTestBuild: formatResolvedTestBuildDetail(
+          item.resolvedTestBuild,
+          item.resolvedTestBuildName
+        ),
         command: item.cliPreview,
         buildLinks: item.buildLinks,
       })),

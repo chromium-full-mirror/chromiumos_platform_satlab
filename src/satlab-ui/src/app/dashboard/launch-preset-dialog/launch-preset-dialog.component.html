@@ -30,9 +30,18 @@
         class="success-box mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg text-[13px] font-medium"
         data-testid="launch-success"
       >
-        <div class="flex items-center gap-2">
+        <div class="flex min-w-0 items-start gap-2">
           <mat-icon class="status-icon shrink-0">check_circle_outline</mat-icon>
-          <span>Launched successfully.</span>
+          <div class="flex min-w-0 flex-col gap-0.5">
+            <span>Launched successfully.</span>
+            <span
+              *ngIf="resolvedTestBuildLabel(res) as resolvedLabel"
+              class="text-xs font-normal opacity-80"
+              data-testid="launch-resolved-test-build"
+            >
+              Test build: {{ resolvedLabel }}
+            </span>
+          </div>
         </div>
         <div *ngIf="res.buildLinks.length > 0" class="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
           <app-build-link-chip
@@ -263,7 +272,7 @@
         inputName="osBuild"
         placeholder="e.g. 15200215"
         [value]="osBuild()"
-        (valueChange)="osBuild.set($event)"
+        (valueChange)="onOsBuildChange($event)"
         [required]="osBuildRequired"
         [cycleBuild]="assignment.osBuild"
         [overridden]="isOsBuildOverridden()"
@@ -271,7 +280,7 @@
         [defaultHint]="osBuildHint"
         [board]="assignment.board"
         [model]="assignment.model"
-        [targets]="buildTargets.osTargets"
+        [targets]="osTargets"
         inputTestId="os-build-input"
         hintTestId="os-build-hint"
         overrideCueTestId="os-build-override-cue"
@@ -297,27 +306,18 @@
         data-testid="firmware-field"
       />
 
-      <app-build-autocomplete-field
+      <app-test-build-field
         *ngIf="showTestBuildInput"
-        label="Test build"
-        inputName="testBuild"
-        placeholder="Android build ID or Google Drive file ID"
-        [value]="testBuild()"
-        (valueChange)="testBuild.set($event)"
-        [required]="testBuildRequired"
-        [defaultHint]="
-          testBuildRequired
-            ? 'Required. Select or enter a test build ID.'
-            : 'Optional. Leave blank to use the default test build.'
-        "
+        [assignmentId]="assignment.assignmentId"
+        [presetId]="preset.presetId"
+        [osBuild]="showOsBuildInput ? osBuild() : ''"
         [board]="assignment.board"
         [model]="assignment.model"
-        [targets]="buildTargets.testTargets"
-        [fixedBranch]="buildTargets.testBranch"
-        [allowBranchSwitch]="!buildTargets.testBranch"
-        [branchLookupTargets]="buildTargets.testBranchProducts"
-        [autoOpenBranchPicker]="testBuildRequired"
-        inputTestId="test-build-input"
+        [value]="testBuild()"
+        (valueChange)="testBuild.set($event)"
+        [fallbackRequired]="preset.testBuild === 'REQUIRED'"
+        [allowManualFallback]="preset.testBuild !== 'NONE'"
+        (stateChange)="testBuildState.set($event)"
         data-testid="test-build-field"
       />
 

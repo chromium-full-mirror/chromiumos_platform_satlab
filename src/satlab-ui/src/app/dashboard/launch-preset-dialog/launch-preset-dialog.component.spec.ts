@@ -16,6 +16,7 @@ import {
   IAssignmentView,
   IDutLaunchProgress,
   ILaunchPresetResult,
+  IPresetTestBuildResolution,
   IPresetView,
   PresetTab,
   toFailedDutProgress,
@@ -25,6 +26,7 @@ import {PresetFirmwareSuggestionsService} from '../../services/preset-firmware-s
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {SchedukeBuildLinkService} from '../../services/scheduke-build-link.service';
 import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
+import {TEST_BUILD_DEBOUNCE_MS} from '../test-build-field/test-build-helpers';
 import {createHermeticBuildLinkResolver} from '../testing/hermetic-build-link-resolver';
 import {
   ILaunchPresetDialogData,
@@ -171,7 +173,7 @@ interface IDialogInternals {
   readonly showOsBuildInput: boolean;
   readonly osBuildRequired: boolean;
   readonly showTestBuildInput: boolean;
-  readonly testBuildRequired: boolean;
+  readonly testBuildRequired: Signal<boolean>;
   submit(): void;
   retryLabqualDut(dutHostname: string): void;
   resetOsBuild(): void;
@@ -206,11 +208,19 @@ describe('LaunchPresetDialogComponent', () => {
     );
     suggestionsSpy = jasmine.createSpyObj<PresetBuildSuggestionsService>(
       'PresetBuildSuggestionsService',
-      ['getAndroidBuildBranch', 'listBranches', 'listBuilds']
+      [
+        'getAndroidBuildBranch',
+        'listBranches',
+        'listBuilds',
+        'resolvePresetTestBuilds',
+        'listDrive',
+      ]
     );
     suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
     suggestionsSpy.listBranches.and.returnValue(of([]));
     suggestionsSpy.listBuilds.and.returnValue(of([]));
+    suggestionsSpy.resolvePresetTestBuilds.and.returnValue(of([]));
+    suggestionsSpy.listDrive.and.returnValue(of([]));
     options.configureSuggestions?.(suggestionsSpy);
     firmwareSuggestionsSpy =
       jasmine.createSpyObj<PresetFirmwareSuggestionsService>(
@@ -924,8 +934,8 @@ describe('LaunchPresetDialogComponent', () => {
       );
     });
 
-    it('requires an OS build when the preset provisions an OS', async () => {
-      const fixture = await createDialog({
+    it('requires an OS build when the preset provisions an OS', fakeAsync(() => {
+      const fixture = createDialogSync({
         assignment: makeAssignment({osBuild: ''}),
         preset: makePreset({requiresOsBuild: true}),
         availablePools: ['pool-a'],
@@ -942,10 +952,13 @@ describe('LaunchPresetDialogComponent', () => {
       typeInto(fixture, 'os-build-input', '   ');
       expect(submitBtn(fixture).disabled).toBeTrue();
       typeInto(fixture, 'os-build-input', '15209999');
+      expect(submitBtn(fixture).disabled).toBeTrue();
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
       expect(submitBtn(fixture).disabled).toBeFalse();
       // No cycle build means nothing to override.
       expect(query(fixture, 'os-build-override-cue')).toBeNull();
-    });
+    }));
 
     it('shows the assigned build hint for non-LabQual presets', async () => {
       const fixture = await createDialog({availablePools: ['pool-a']});
@@ -1058,13 +1071,14 @@ describe('LaunchPresetDialogComponent', () => {
       );
     });
 
-    it('suppresses the test build for NONE presets', async () => {
+    it('resolves NONE presets but suppresses unconfirmed manual values', async () => {
       const fixture = await createDialog({
         preset: makePreset({testBuild: 'NONE'}),
         availablePools: ['pool-a'],
       });
       const api = internals(fixture);
-      expect(api.showTestBuildInput).toBeFalse();
+      expect(api.showTestBuildInput).toBeTrue();
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(1);
       expect(query(fixture, 'test-build-input')).toBeNull();
       api.testBuild.set('stray');
 
@@ -1075,12 +1089,188 @@ describe('LaunchPresetDialogComponent', () => {
       );
     });
 
+    it('enables an STS architecture picker for a static NONE preset', async () => {
+      const fixture = await createDialog(
+        {
+          preset: makePreset({presetId: 'p-sts', testBuild: 'NONE'}),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([
+                {
+                  presetId: 'p-sts',
+                  suite: 'sts',
+                  required: true,
+                  allowOverride: true,
+                  warnings: [],
+                  defaultBuild: {
+                    source: 'PINNED_MULTI_ARCH',
+                    buildId: '',
+                    displayName: '',
+                    device: '',
+                    branch: '',
+                  },
+                  input: {
+                    kind: 'drive_archive',
+                    driveType: 'sts',
+                    pinnedVariants: [
+                      {
+                        arch: 'arm',
+                        testBuild: 'file-id',
+                        testBuildName: 'arm.zip',
+                      },
+                    ],
+                  },
+                },
+              ])
+            );
+          },
+        }
+      );
+      expect(submitBtn(fixture).disabled).toBeTrue();
+      query(fixture, 'pinned-variant-btn')!.click();
+      fixture.detectChanges();
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      submitBtn(fixture).click();
+      expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
+        jasmine.objectContaining({testBuild: 'file-id'})
+      );
+    });
+
+    it('never forwards a stale build for a read-only resolution', async () => {
+      const fixture = await createDialog(
+        {
+          preset: makePreset({testBuild: 'OPTIONAL'}),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([
+                {
+                  presetId: 'p-cts',
+                  suite: 'cts',
+                  required: false,
+                  allowOverride: false,
+                  warnings: [],
+                  input: null,
+                  defaultBuild: {
+                    source: 'OS_BUILD',
+                    buildId: '123',
+                    displayName: '',
+                    device: '',
+                    branch: '',
+                  },
+                },
+              ])
+            );
+          },
+        }
+      );
+      expect(query(fixture, 'test-build-readonly')).not.toBeNull();
+      internals(fixture).testBuild.set('stray');
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      submitBtn(fixture).click();
+      expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
+        jasmine.objectContaining({testBuild: ''})
+      );
+    });
+
+    for (const testBuild of ['NONE', 'OPTIONAL', 'REQUIRED'] as const) {
+      it(`shows the first ${testBuild} lookup but only waits when required or edited`, fakeAsync(() => {
+        const initial = new Subject<IPresetTestBuildResolution[]>();
+        const refresh = new Subject<IPresetTestBuildResolution[]>();
+        const fixture = createDialogSync(
+          {preset: makePreset({testBuild}), availablePools: ['pool-a']},
+          {
+            configureSuggestions: spy =>
+              spy.resolvePresetTestBuilds.and.returnValues(initial, refresh),
+          }
+        );
+        expect(query(fixture, 'test-build-resolving')).not.toBeNull();
+        if (testBuild === 'REQUIRED') {
+          typeInto(fixture, 'test-build-input', '12345');
+        }
+        expect(submitBtn(fixture).disabled).toBe(testBuild === 'REQUIRED');
+        typeInto(fixture, 'os-build-input', '15999999');
+        expect(submitBtn(fixture).disabled).toBeTrue();
+        tick(TEST_BUILD_DEBOUNCE_MS);
+        fixture.detectChanges();
+        expect(initial.observed).toBeFalse();
+        expect(submitBtn(fixture).disabled).toBeTrue();
+        refresh.next([]);
+        refresh.complete();
+        fixture.detectChanges();
+        expect(query(fixture, 'test-build-resolving')).toBeNull();
+        expect(submitBtn(fixture).disabled).toBeFalse();
+      }));
+    }
+
+    it('blocks clicks and form submissions through OS debounce and resolution', fakeAsync(() => {
+      const fixture = createDialogSync({
+        availablePools: ['pool-a'],
+        preset: makePreset({testBuild: 'OPTIONAL'}),
+      });
+      const pending = new Subject<IPresetTestBuildResolution[]>();
+      suggestionsSpy.resolvePresetTestBuilds.and.returnValue(pending);
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      typeInto(fixture, 'os-build-input', '15999999');
+      expect(submitBtn(fixture).disabled).toBeTrue();
+      submitBtn(fixture).click();
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+      expect(pending.observed).toBeTrue();
+      expect(submitBtn(fixture).disabled).toBeTrue();
+      fixture.nativeElement
+        .querySelector('form')
+        .dispatchEvent(new Event('submit'));
+      expect(dashboardSpy.launchPreset).not.toHaveBeenCalled();
+      pending.error(new Error('unavailable'));
+      fixture.detectChanges();
+      expect(query(fixture, 'test-build-input')).not.toBeNull();
+      expect(submitBtn(fixture).disabled).toBeFalse();
+    }));
+
+    it('rejects a stale manual ID when the edited OS requires a read-only build', fakeAsync(() => {
+      const fixture = createDialogSync({
+        availablePools: ['pool-a'],
+        preset: makePreset({testBuild: 'OPTIONAL'}),
+      });
+      typeInto(fixture, 'test-build-input', '99887766');
+      suggestionsSpy.resolvePresetTestBuilds.and.returnValue(
+        of([
+          {
+            presetId: 'p-cts',
+            suite: 'cts',
+            required: true,
+            allowOverride: false,
+            input: null,
+            warnings: [],
+            defaultBuild: {
+              source: 'NONE',
+              buildId: '',
+              displayName: '',
+              device: '',
+              branch: '',
+            },
+          },
+        ])
+      );
+      typeInto(fixture, 'os-build-input', '15999999');
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+      expect(internals(fixture).testBuildRequired()).toBeTrue();
+      expect(submitBtn(fixture).disabled).toBeTrue();
+    }));
+
     it('enforces a REQUIRED test build', async () => {
       const fixture = await createDialog({
         preset: makePreset({testBuild: 'REQUIRED', requiresOsBuild: false}),
         availablePools: ['pool-a'],
       });
-      expect(internals(fixture).testBuildRequired).toBeTrue();
+      expect(internals(fixture).testBuildRequired()).toBeTrue();
       expect(
         query<HTMLInputElement>(fixture, 'test-build-input')?.required
       ).toBe(true);
@@ -3308,20 +3498,43 @@ describe('LaunchPresetDialogComponent', () => {
       expect(suggestionOptions().length).toBe(3);
     });
 
-    it('loads test build suggestions from fixed testBranch and testTarget without a branch switcher', async () => {
+    it('loads test build suggestions from server-resolved locked branch without a branch switcher', async () => {
       const fixture = await createDialog(
         {
           preset: makePreset({
             requiresOsBuild: false,
             osTarget: '',
             testBuild: 'REQUIRED',
-            testBranch: 'git_main-cts',
-            testTarget: 'test_suites_x86_64',
           }),
           availablePools: ['pool-a'],
         },
         {
           configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([
+                {
+                  presetId: 'p-cts',
+                  suite: 'cts',
+                  defaultBuild: {
+                    source: 'TEST_BRANCH',
+                    buildId: '',
+                    displayName: '',
+                    device: '',
+                    branch: 'git_main-cts',
+                  },
+                  required: true,
+                  allowOverride: true,
+                  warnings: [],
+                  input: {
+                    kind: 'android_build',
+                    targets: ['test_suites_x86_64'],
+                    branchLookupTargets: ['aosp_x86_64'],
+                    defaultBranch: 'git_main-cts',
+                    branchLocked: true,
+                  },
+                },
+              ])
+            );
             spy.listBuilds.and.returnValue(of(['99887766', '99887755']));
           },
         }
@@ -3350,20 +3563,44 @@ describe('LaunchPresetDialogComponent', () => {
       );
     });
 
-    it('auto-opens branch browsing for REQUIRED testTarget without testBranch and keeps OPTIONAL compact', async () => {
+    it('uses server-provided branchLookupTargets and auto-opens branch picker when required', async () => {
+      const makeAndroidRes = (
+        required: boolean
+      ): IPresetTestBuildResolution => ({
+        presetId: 'p-cts',
+        suite: 'cts',
+        defaultBuild: {
+          source: 'NONE',
+          buildId: '',
+          displayName: '',
+          device: '',
+          branch: '',
+        },
+        required,
+        allowOverride: true,
+        warnings: [],
+        input: {
+          kind: 'android_build',
+          targets: ['test_suites_x86_64'],
+          branchLookupTargets: ['aosp_x86_64', 'test_suites_x86_64'],
+          defaultBranch: '',
+          branchLocked: false,
+        },
+      });
       const reqFixture = await createDialog(
         {
           preset: makePreset({
             requiresOsBuild: false,
             osTarget: '',
             testBuild: 'REQUIRED',
-            testBranch: '',
-            testTarget: 'test_suites_x86_64-trunk_staging',
           }),
           availablePools: ['pool-a'],
         },
         {
           configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([makeAndroidRes(true)])
+            );
             spy.listBranches.and.returnValue(of(['git_main-cts']));
           },
         }
@@ -3385,13 +3622,14 @@ describe('LaunchPresetDialogComponent', () => {
             requiresOsBuild: true,
             osTarget: '',
             testBuild: 'OPTIONAL',
-            testBranch: '',
-            testTarget: 'test_suites_x86_64',
           }),
           availablePools: ['pool-a'],
         },
         {
           configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([makeAndroidRes(false)])
+            );
             spy.listBranches.and.returnValue(of(['git_main-cts']));
           },
         }
@@ -3412,6 +3650,68 @@ describe('LaunchPresetDialogComponent', () => {
         'aosp_x86_64',
         'test_suites_x86_64',
       ]);
+    });
+
+    it('updates canSubmit from dynamic server resolution and displays resolvedTestBuild in results and Technical details', async () => {
+      const fixture = await createDialog(
+        {
+          preset: makePreset({
+            presetId: 'p-gts',
+            requiresOsBuild: false,
+            osTarget: '',
+            testBuild: 'REQUIRED',
+          }),
+          availablePools: ['pool-a'],
+        },
+        {
+          configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([
+                {
+                  presetId: 'p-gts',
+                  suite: 'gts',
+                  defaultBuild: {
+                    source: 'PINNED',
+                    buildId: 'id-pin',
+                    displayName: 'android-gts-12.zip',
+                    device: 'brya',
+                    branch: '',
+                  },
+                  required: false,
+                  allowOverride: true,
+                  warnings: [],
+                  input: {
+                    kind: 'drive_archive',
+                    driveType: 'gts',
+                    pinnedVariants: [],
+                  },
+                },
+              ])
+            );
+          },
+        }
+      );
+      fixture.detectChanges();
+
+      // Static REQUIRED preset is dynamically unblocked once a pin resolves.
+      expect(internals(fixture).testBuildRequired()).toBeFalse();
+      expect(submitBtn(fixture).disabled).toBeFalse();
+
+      dashboardSpy.launchPreset.and.returnValue(
+        of(
+          makeResult({
+            presetId: 'p-gts',
+            resolvedTestBuild: 'id-pin',
+            resolvedTestBuildName: 'android-gts-12.zip',
+          })
+        )
+      );
+      submitBtn(fixture).click();
+      fixture.detectChanges();
+
+      expect(
+        visibleText(query(fixture, 'launch-resolved-test-build'))
+      ).toContain('android-gts-12.zip (id-pin)');
     });
 
     it('does not prematurely submit LaunchPreset on Enter while OS autocomplete is open without active option', async () => {

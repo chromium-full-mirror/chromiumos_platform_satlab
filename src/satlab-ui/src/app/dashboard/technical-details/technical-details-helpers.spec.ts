@@ -10,6 +10,7 @@ import {
   buildTechnicalDetailRows,
   formatFirmwareTechnicalDetail,
   formatPresetTabLabel,
+  formatResolvedTestBuildDetail,
   formatTechnicalDetailsText,
   ITechnicalDetailRow,
   RUN_ALL_CONCURRENCY,
@@ -642,6 +643,55 @@ describe('technical-details-helpers', () => {
       expect(
         labels(buildRunAllDetails(assignment, many.slice(1), state))
       ).not.toContain('Concurrency');
+    });
+    it('formats resolved test build details and includes Test build rows when present', () => {
+      expect(formatResolvedTestBuildDetail('', '')).toBe('');
+      expect(formatResolvedTestBuildDetail('15300001', '')).toBe('15300001');
+      expect(formatResolvedTestBuildDetail('15300001', '15300001')).toBe(
+        '15300001'
+      );
+      expect(formatResolvedTestBuildDetail('id-1', 'android-gts-12.zip')).toBe(
+        'android-gts-12.zip (id-1)'
+      );
+      expect(formatResolvedTestBuildDetail('', 'android-gts-12.zip')).toBe(
+        'android-gts-12.zip'
+      );
+
+      const preset = makePreset();
+      const assignment = makeAssignment({presets: [preset]});
+      const singleRows = buildPresetLaunchDetails(assignment, preset, {
+        result: makeResult({
+          resolvedTestBuild: 'id-1',
+          resolvedTestBuildName: 'android-gts-12.zip',
+        }),
+        labqualRows: [],
+        errorDetail: '',
+      });
+      expect(singleRows).toContain({
+        label: 'Test build',
+        value: 'android-gts-12.zip (id-1)',
+        mono: true,
+      });
+
+      const bulkRows = buildRunAllDetails(assignment, [preset], {
+        result: {
+          results: [
+            makeResult({
+              presetId: preset.presetId,
+              resolvedTestBuild: '15300001',
+              resolvedTestBuildName: '',
+            }),
+          ],
+          errors: [],
+          skippedPresetIds: [],
+        },
+        errorDetail: '',
+      });
+      expect(bulkRows).toContain({
+        label: `Test build (${preset.displayName})`,
+        value: '15300001',
+        mono: true,
+      });
     });
   });
 

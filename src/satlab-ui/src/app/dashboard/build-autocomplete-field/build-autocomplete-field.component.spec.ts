@@ -14,12 +14,9 @@ import {
   computeBranchToggleLabel,
   computeNoBranchCaption,
   createBuildLoadContext,
-  extractTargetProduct,
   filterBuildSuggestions,
   INITIAL_SUGGESTION_STATE,
   resolveBranchLookupTargets,
-  resolvePresetBuildTargets,
-  resolveTestBranchProducts,
   trimText,
 } from './build-autocomplete-helpers';
 import {BuildSuggestionsController} from './build-suggestions-controller';
@@ -128,15 +125,10 @@ describe('BuildAutocompleteFieldComponent', () => {
   }
 
   describe('pure helpers', () => {
-    it('trims nullable text and extracts Android target product prefixes', () => {
+    it('trims nullable text', () => {
       expect(trimText('  abc  ')).toBe('abc');
       expect(trimText(null)).toBe('');
       expect(trimText(undefined)).toBe('');
-      expect(extractTargetProduct('brya-trunk_staging-userdebug')).toBe('brya');
-      expect(extractTargetProduct('test_suites_x86_64')).toBe(
-        'test_suites_x86_64'
-      );
-      expect(extractTargetProduct('-leading')).toBe('-leading');
     });
 
     it('filters suggestions smartly with case-sensitive cycleBuild equality and showAll override', () => {
@@ -178,66 +170,6 @@ describe('BuildAutocompleteFieldComponent', () => {
         'brya-a-userdebug',
         'brya-b-userdebug',
       ]);
-    });
-
-    it('resolves OS and test build targets including branch-browse products without testBranch', () => {
-      expect(
-        resolvePresetBuildTargets(
-          makePreset({
-            osTarget: ' brya-trunk ',
-            testBranch: ' git_main-cts ',
-            testTarget: ' test_suites_x86_64 ',
-          })
-        )
-      ).toEqual({
-        osTargets: ['brya-trunk'],
-        testBranch: 'git_main-cts',
-        testTargets: ['test_suites_x86_64'],
-        testBranchProducts: [],
-      });
-      expect(
-        resolvePresetBuildTargets(
-          makePreset({
-            osTarget: '',
-            testBranch: '',
-            testTarget: 'test_suites_x86_64-trunk_staging',
-          })
-        )
-      ).toEqual({
-        osTargets: [],
-        testBranch: '',
-        testTargets: ['test_suites_x86_64-trunk_staging'],
-        testBranchProducts: ['aosp_x86_64', 'test_suites_x86_64'],
-      });
-      expect(
-        resolveTestBranchProducts('desktop_test_suites_x86_64-trunk_staging')
-      ).toEqual(['aosp_x86_64_desktop']);
-      expect(resolveTestBranchProducts('desktop_test_suites_arm64')).toEqual([
-        'aosp_arm64_desktop',
-      ]);
-      expect(resolveTestBranchProducts('test_suites_x86_64-cp2a')).toEqual([
-        'aosp_x86_64',
-        'test_suites_x86_64',
-      ]);
-      expect(resolveTestBranchProducts('test_suites_arm64-cp2a')).toEqual([
-        'aosp_arm64_plus_armv7',
-        'aosp_arm64',
-        'test_suites_arm64',
-      ]);
-      expect(resolveTestBranchProducts('custom_suite-trunk')).toEqual([
-        'custom_suite',
-      ]);
-      expect(resolveTestBranchProducts('   ')).toEqual([]);
-      expect(
-        resolvePresetBuildTargets(
-          makePreset({osTarget: '', testBranch: 'git_main-cts', testTarget: ''})
-        )
-      ).toEqual({
-        osTargets: [],
-        testBranch: 'git_main-cts',
-        testTargets: [],
-        testBranchProducts: [],
-      });
     });
 
     it('builds injective load contexts reflecting model, flags, and delimiter safety', () => {

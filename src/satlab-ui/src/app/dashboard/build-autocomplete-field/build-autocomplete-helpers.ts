@@ -18,13 +18,6 @@ export interface IBuildLoadContext {
   readonly autoOpenBranchPicker: boolean;
 }
 
-export interface IPresetBuildTargets {
-  readonly osTargets: readonly string[];
-  readonly testBranch: string;
-  readonly testTargets: readonly string[];
-  readonly testBranchProducts: readonly string[];
-}
-
 export interface ISuggestionLoadState {
   readonly enabled: boolean;
   readonly canSwitchBranch: boolean;
@@ -54,36 +47,6 @@ export const INITIAL_SUGGESTION_STATE: ISuggestionLoadState = {
   loadingBranches: false,
   branchesError: false,
 };
-
-const TEST_TARGET_PRODUCTS: ReadonlyMap<string, readonly string[]> = new Map([
-  ['desktop_test_suites_x86_64', ['aosp_x86_64_desktop']],
-  ['desktop_test_suites_arm64', ['aosp_arm64_desktop']],
-  ['test_suites_x86_64', ['aosp_x86_64', 'test_suites_x86_64']],
-  [
-    'test_suites_arm64',
-    ['aosp_arm64_plus_armv7', 'aosp_arm64', 'test_suites_arm64'],
-  ],
-]);
-
-/**
- * Extracts the Android product prefix before the first `-` (or the trimmed
- * target itself when no `-` is present or it leads the string).
- */
-export function extractTargetProduct(target: string): string {
-  const trimmed = trimText(target);
-  const dashIdx = trimmed.indexOf('-');
-  return dashIdx > 0 ? trimmed.slice(0, dashIdx) : trimmed;
-}
-
-/**
- * Maps an Android test-suite target name to the `TargetProducts` expected by
- * Android Build `ListBranchesRequest` (with raw prefix fallback for custom
- * targets).
- */
-export function resolveTestBranchProducts(target: string): readonly string[] {
-  const prefix = extractTargetProduct(target);
-  return prefix ? TEST_TARGET_PRODUCTS.get(prefix) ?? [prefix] : [];
-}
 
 /**
  * Filters loaded build suggestions while keeping the full list visible when
@@ -119,29 +82,6 @@ export function collectUniqueOsTargets(
       .filter(preset => preset.requiresOsBuild)
       .map(preset => trimText(preset.osTarget))
   );
-}
-
-/**
- * Derives OS and test build suggestion targets for a single preset.
- *
- * `testTargets` is populated whenever `testTarget` is non-empty so presets
- * without a `test-branch` (the Phase 1 `REQUIRED`/`OPTIONAL` case) can browse
- * branches using `testBranchProducts`, while presets setting both `testBranch`
- * and `testTarget` automatically use fixed-branch mode.
- */
-export function resolvePresetBuildTargets(
-  preset: IPresetView
-): IPresetBuildTargets {
-  const osTarget = trimText(preset.osTarget);
-  const testBranch = trimText(preset.testBranch);
-  const testTarget = trimText(preset.testTarget);
-  return {
-    osTargets: osTarget ? [osTarget] : [],
-    testBranch,
-    testTargets: testTarget ? [testTarget] : [],
-    testBranchProducts:
-      !testBranch && testTarget ? resolveTestBranchProducts(testTarget) : [],
-  };
 }
 
 /**

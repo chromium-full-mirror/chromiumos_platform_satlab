@@ -32,17 +32,22 @@ import {
   IDutLaunchProgress,
   ILaunchPresetParams,
   ILaunchPresetResult,
+  trimText,
 } from '../../models/presets';
 import {PresetsDashboardService} from '../../services/presets-dashboard.service';
 import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
-import {resolvePresetBuildTargets} from '../build-autocomplete-field/build-autocomplete-helpers';
 import {BuildLinkChipComponent} from '../build-link-chip/build-link-chip.component';
 import * as dialogHelpers from '../dialog-helpers';
 import {ILaunchPresetDialogData} from '../dialog-helpers';
 import {FirmwareAutocompleteFieldComponent} from '../firmware-autocomplete-field/firmware-autocomplete-field.component';
 import {createFirmwareOverrideState} from '../firmware-autocomplete-field/firmware-override-state';
 import {TechnicalDetailsComponent} from '../technical-details/technical-details.component';
-import {buildPresetLaunchDetails} from '../technical-details/technical-details-helpers';
+import {
+  buildPresetLaunchDetails,
+  formatResolvedTestBuildDetail,
+} from '../technical-details/technical-details-helpers';
+import {TestBuildFieldComponent} from '../test-build-field/test-build-field.component';
+import {ITestBuildFieldState} from '../test-build-field/test-build-helpers';
 import {LabqualDutResultsComponent} from './labqual-dut-results.component';
 import * as labqualHelpers from './labqual-helpers';
 
@@ -68,6 +73,7 @@ export {ILaunchPresetDialogData};
     MatSelectModule,
     RouterModule,
     TechnicalDetailsComponent,
+    TestBuildFieldComponent,
   ],
   templateUrl: './launch-preset-dialog.component.html',
   styleUrls: ['./launch-preset-dialog.component.scss'],
@@ -117,7 +123,9 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   );
   protected readonly manualLabqualDuts = signal('');
   protected readonly osBuild = signal(this.initialSelections.osBuild);
+  private readonly hasEditedOsBuild = signal(false);
   protected readonly testBuild = signal('');
+  protected readonly testBuildState = signal<ITestBuildFieldState | null>(null);
   protected readonly confirmSupplemental = signal(false);
   protected readonly requiresSupplementalConfirm = signal(
     this.assignment.state === 'COMPLETED'
@@ -139,11 +147,18 @@ export class LaunchPresetDialogComponent implements OnDestroy {
     this.isLabqual || this.preset.requiresOsBuild;
   protected readonly osBuildRequired =
     !this.isLabqual && this.preset.requiresOsBuild;
-  protected readonly showTestBuildInput =
-    this.preset.testBuild === 'REQUIRED' ||
-    this.preset.testBuild === 'OPTIONAL';
-  protected readonly testBuildRequired = this.preset.testBuild === 'REQUIRED';
-  protected readonly buildTargets = resolvePresetBuildTargets(this.preset);
+  // Static NONE can still resolve to a required STS architecture picker.
+  protected readonly showTestBuildInput = !this.isLabqual;
+  protected readonly testBuildRequired = computed(
+    () =>
+      this.showTestBuildInput &&
+      (this.testBuildState()?.required ?? this.preset.testBuild === 'REQUIRED')
+  );
+  protected readonly osTargets: readonly string[] = trimText(
+    this.preset.osTarget
+  )
+    ? [trimText(this.preset.osTarget)]
+    : [];
   protected readonly osBuildHint = dialogHelpers.formatOsBuildHint(
     this.assignment.osBuild,
     this.isLabqual
@@ -224,7 +239,13 @@ export class LaunchPresetDialogComponent implements OnDestroy {
       (!this.isSingleDut || Boolean(this.selectedDut().trim())) &&
       (!this.needsPool || Boolean(this.selectedPool().trim())) &&
       (!this.osBuildRequired || Boolean(this.osBuild().trim())) &&
-      (!this.testBuildRequired || Boolean(this.testBuild().trim())) &&
+      (!this.testBuildState()?.loading ||
+        (!this.hasEditedOsBuild() &&
+          this.preset.testBuild !== 'REQUIRED' &&
+          !this.testBuildState()?.resolution)) &&
+      (!this.testBuildRequired() ||
+        (this.testBuildState()?.resolution?.allowOverride !== false &&
+          Boolean(this.testBuild().trim()))) &&
       !this.firmware.error()
     );
   });
@@ -236,8 +257,23 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   protected readonly poolOptionLabel = (pool: string): string =>
     dialogHelpers.formatPoolOptionLabel(pool, this.availableDuts);
 
+  protected resolvedTestBuildLabel(res: ILaunchPresetResult): string {
+    return formatResolvedTestBuildDetail(
+      res.resolvedTestBuild,
+      res.resolvedTestBuildName
+    );
+  }
+
+  protected onOsBuildChange(value: string): void {
+    // An edit can interrupt the initial lookup before a default is available.
+    if (value.trim() !== this.osBuild().trim()) {
+      this.hasEditedOsBuild.set(true);
+    }
+    this.osBuild.set(value);
+  }
+
   protected resetOsBuild(): void {
-    this.osBuild.set((this.assignment.osBuild ?? '').trim());
+    this.onOsBuildChange((this.assignment.osBuild ?? '').trim());
     this.osBuildField?.focusInputQuietly();
   }
 
@@ -392,6 +428,9 @@ export class LaunchPresetDialogComponent implements OnDestroy {
   }
 
   private buildLaunchParams(dutHostname = ''): ILaunchPresetParams {
+    const allowOverride =
+      this.testBuildState()?.resolution?.allowOverride ??
+      this.preset.testBuild !== 'NONE';
     return dialogHelpers.buildPresetLaunchParams({
       assignment: this.assignment,
       preset: this.preset,
@@ -402,7 +441,8 @@ export class LaunchPresetDialogComponent implements OnDestroy {
         this.selectedDut()
       ),
       osBuild: this.showOsBuildInput ? this.osBuild() : '',
-      testBuild: this.showTestBuildInput ? this.testBuild() : '',
+      testBuild:
+        this.showTestBuildInput && allowOverride ? this.testBuild() : '',
       pool: this.needsPool ? this.selectedPool() : '',
       confirmSupplemental:
         this.requiresSupplementalConfirm() && this.confirmSupplemental(),
