@@ -1,0 +1,140 @@
+<div class="test-build-field flex min-w-0 flex-col gap-1.5">
+  <ng-template #overrideHintBodyTpl>
+    <mat-icon class="field-icon override-icon shrink-0" aria-hidden="true"
+      >warning_amber</mat-icon
+    >
+    <span>{{ overrideLabel() }}</span>
+    <button
+      type="button"
+      class="field-link-btn cursor-pointer text-xs font-medium"
+      [attr.aria-label]="'Reset ' + label"
+      (click)="onReset()"
+      data-testid="test-build-reset-btn"
+    >
+      Reset
+    </button>
+  </ng-template>
+
+  <div
+    *ngIf="isReadOnly(); else manualFieldTpl"
+    class="readonly-note flex items-start gap-2 rounded-lg text-xs"
+    data-testid="test-build-readonly"
+  >
+    <mat-icon class="field-icon shrink-0" aria-hidden="true">info</mat-icon>
+    <span class="min-w-0">{{ defaultHint() }}</span>
+  </div>
+
+  <ng-template #manualFieldTpl>
+    <mat-form-field
+      *ngIf="allowManualFallback || resolution()?.allowOverride"
+      appearance="outline"
+      subscriptSizing="dynamic"
+      class="w-full"
+      data-testid="test-build-manual-field"
+    >
+      <mat-label>{{ label }}</mat-label>
+      <input
+        #manualInput
+        matInput
+        autocomplete="off"
+        name="testBuild"
+        [value]="valueSig()"
+        (input)="onManualInput($event)"
+        [required]="isRequired()"
+        placeholder="Android build ID or Google Drive file ID"
+        data-testid="test-build-input"
+      />
+      <mat-spinner
+        *ngIf="ctrlState().loading"
+        matSuffix
+        diameter="16"
+        class="field-spinner mr-2"
+        aria-label="Resolving default test build"
+        data-testid="test-build-loading-spinner"
+      ></mat-spinner>
+
+      <mat-hint
+        *ngIf="isOverridden(); else manualDefaultHintTpl"
+        class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
+        data-testid="test-build-override-cue"
+      >
+        <ng-container
+          [ngTemplateOutlet]="overrideHintBodyTpl"
+        ></ng-container>
+      </mat-hint>
+      <ng-template #manualDefaultHintTpl>
+        <mat-hint data-testid="test-build-hint">{{
+          defaultHint()
+        }}</mat-hint>
+      </ng-template>
+    </mat-form-field>
+  </ng-template>
+
+  <button
+    *ngIf="hasValue() && !isOverridden() && !isReadOnly()"
+    type="button"
+    class="field-link-btn self-start px-4 text-xs font-medium"
+    [attr.aria-label]="'Clear ' + label"
+    (click)="onReset()"
+    data-testid="test-build-reset-btn"
+  >
+    Clear
+  </button>
+
+  <div
+    *ngIf="ctrlState().loading"
+    class="suggestions-meta inline-flex items-center gap-1.5 px-4 text-xs"
+    aria-live="polite"
+    data-testid="test-build-resolving"
+  >
+    <mat-spinner
+      diameter="12"
+      class="field-spinner"
+      aria-label="Resolving default test build"
+    ></mat-spinner>
+    <span>Resolving default test build...</span>
+  </div>
+
+  <div
+    *ngIf="ctrlState().error"
+    class="resolve-status inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 px-4 text-xs"
+    role="status"
+    data-testid="test-build-resolve-error"
+  >
+    <mat-icon class="field-icon override-icon shrink-0" aria-hidden="true"
+      >warning_amber</mat-icon
+    >
+    <span>
+      Couldn't resolve the default test build.
+      <ng-container *ngIf="allowManualFallback">You can still enter one above.</ng-container>
+    </span>
+    <button
+      type="button"
+      class="field-link-btn cursor-pointer text-xs font-medium"
+      (click)="retryResolve()"
+      data-testid="retry-resolve-btn"
+    >
+      Retry
+    </button>
+  </div>
+
+  <div
+    *ngIf="!ctrlState().error && warnings().length > 0"
+    class="resolve-status inline-flex flex-wrap items-start gap-x-1.5 gap-y-1 px-4 text-xs"
+    role="status"
+    data-testid="test-build-warnings"
+  >
+    <mat-icon class="field-icon override-icon shrink-0" aria-hidden="true"
+      >warning_amber</mat-icon
+    >
+    <span class="min-w-0">{{ warnings().join(' · ') }}</span>
+    <button
+      type="button"
+      class="field-link-btn cursor-pointer text-xs font-medium"
+      (click)="retryResolve()"
+      data-testid="retry-resolve-btn"
+    >
+      Retry
+    </button>
+  </div>
+</div>

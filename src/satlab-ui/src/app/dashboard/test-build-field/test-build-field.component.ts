@@ -1,0 +1,174 @@
+import {CommonModule} from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  ElementRef,
+  EventEmitter,
+  inject,
+  Input,
+  OnChanges,
+  Output,
+  signal,
+  ViewChild,
+} from '@angular/core';
+import {MatFormFieldModule} from '@angular/material/form-field';
+import {MatIconModule} from '@angular/material/icon';
+import {MatInputModule} from '@angular/material/input';
+import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
+import {IPresetTestBuildResolution, trimText} from '../../models/presets';
+import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
+import {TestBuildController} from './test-build-controller';
+import {
+  areTestBuildFieldStatesEqual,
+  formatResolvedTestBuildHint,
+  formatTestBuildOverrideLabel,
+  isTestBuildOverridden,
+  ITestBuildFieldState,
+} from './test-build-helpers';
+
+@Component({
+  selector: 'app-test-build-field',
+  standalone: true,
+  imports: [
+    CommonModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatProgressSpinnerModule,
+  ],
+  templateUrl: './test-build-field.component.html',
+  styleUrls: ['./test-build-field.component.scss'],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class TestBuildFieldComponent implements OnChanges {
+  @ViewChild('manualInput')
+  private manualInputEl?: ElementRef<HTMLInputElement>;
+
+  private readonly controller = new TestBuildController(
+    inject(PresetBuildSuggestionsService),
+    inject(DestroyRef)
+  );
+
+  @Input({required: true}) assignmentId = '';
+  @Input({required: true}) presetId = '';
+  @Input() osBuild = '';
+  @Input() value = '';
+  /** Requirement state used before resolution finishes or if resolution fails. */
+  @Input() fallbackRequired = false;
+  @Input() allowManualFallback = true;
+  @Input() label = 'Test build';
+  /** When provided, the parent owns resolution and retries for the batch. */
+  @Input() preResolved?: IPresetTestBuildResolution;
+  @Output() readonly retryBatch = new EventEmitter<void>();
+
+  @Output() readonly valueChange = new EventEmitter<string>();
+  @Output() readonly stateChange = new EventEmitter<ITestBuildFieldState>();
+
+  protected readonly ctrlState = this.controller.state;
+  protected readonly valueSig = signal('');
+  private readonly fallbackRequiredSig = signal(false);
+  private lastEmittedState: ITestBuildFieldState | null = null;
+
+  protected readonly resolution = computed(() => this.ctrlState().resolution);
+  protected readonly isReadOnly = computed(() => {
+    const res = this.resolution();
+    return res !== null && res.input === null && !res.allowOverride;
+  });
+  protected readonly isRequired = computed(() => {
+    const res = this.resolution();
+    return res ? res.required : this.fallbackRequiredSig();
+  });
+  protected readonly trimmedValue = computed(() => trimText(this.valueSig()));
+  protected readonly hasValue = computed(() => this.trimmedValue() !== '');
+  protected readonly isOverridden = computed(() =>
+    isTestBuildOverridden(
+      this.trimmedValue(),
+      this.resolution(),
+      this.fallbackRequiredSig()
+    )
+  );
+  protected readonly defaultHint = computed(() =>
+    formatResolvedTestBuildHint(this.resolution(), this.fallbackRequiredSig())
+  );
+  protected readonly overrideLabel = computed(() =>
+    formatTestBuildOverrideLabel(this.resolution())
+  );
+  protected readonly warnings = computed(
+    () => this.resolution()?.warnings ?? []
+  );
+
+  /** Current effective state snapshot (mirrors `stateChange` emissions). */
+  readonly fieldState = computed<ITestBuildFieldState>(() => {
+    const value = this.trimmedValue();
+    const required = this.isRequired();
+    const ctrl = this.ctrlState();
+    return {
+      value,
+      required,
+      isValid: !required || value !== '',
+      loading: ctrl.loading,
+      resolution: ctrl.resolution,
+      error: ctrl.error,
+    };
+  });
+
+  constructor() {
+    effect(() => {
+      const next = this.fieldState();
+      if (!areTestBuildFieldStatesEqual(this.lastEmittedState, next)) {
+        this.lastEmittedState = next;
+        this.stateChange.emit(next);
+      }
+    });
+  }
+
+  ngOnChanges(): void {
+    const nextValue = this.value || '';
+    const prevValue = this.valueSig();
+    this.fallbackRequiredSig.set(Boolean(this.fallbackRequired));
+    if (this.preResolved) {
+      this.controller.useResolution(this.preResolved);
+    } else {
+      this.controller.updateQuery({
+        assignmentId: this.assignmentId,
+        presetId: this.presetId,
+        osBuild: this.osBuild,
+      });
+    }
+    if (nextValue !== prevValue) {
+      this.valueSig.set(nextValue);
+    }
+  }
+
+  /** Focuses the active input without leaving autocomplete suggestions open. */
+  focusInputQuietly(): void {
+    this.manualInputEl?.nativeElement.focus();
+  }
+
+  protected onManualInput(event: Event): void {
+    const next = (event.target as HTMLInputElement).value;
+    this.emitUserValue(next);
+  }
+
+  protected onReset(): void {
+    this.valueSig.set('');
+    this.valueChange.emit('');
+    this.focusInputQuietly();
+  }
+
+  protected retryResolve(): void {
+    if (this.preResolved) {
+      this.retryBatch.emit();
+    } else {
+      this.controller.retry();
+    }
+  }
+
+  private emitUserValue(next: string): void {
+    this.valueSig.set(next);
+    this.valueChange.emit(next);
+  }
+}

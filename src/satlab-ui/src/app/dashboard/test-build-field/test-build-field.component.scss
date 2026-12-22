@@ -1,0 +1,15 @@
+@use '../autocomplete-field';
+
+.readonly-note {
+  padding: 8px 12px;
+  background: #f8f9fa;
+  border: 1px solid #dadce0;
+  color: #3c4043;
+  line-height: 1.4;
+}
+
+.resolve-status {
+  color: #5f6368;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
