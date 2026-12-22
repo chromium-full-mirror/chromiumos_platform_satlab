@@ -40,6 +40,11 @@ if [ -d "$STAGING_DIR" ] && [ "$(ls -A "$STAGING_DIR")" ]; then
     rsync -a "$STAGING_DIR/" "$TARGET_DIR/"
     rm -rf "$STAGING_DIR"
     echo "Staged scripts applied successfully."
+
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || \
+            echo "Warning: systemctl daemon-reload failed; updated systemd units will apply on next boot."
+    fi
 fi
 
 # Apply firewall rules on boot before network interfaces, docker.service, and

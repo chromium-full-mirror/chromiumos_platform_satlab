@@ -1,12 +1,17 @@
 [Unit]
 Description=Satlab startup script
-After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service docker.socket containerd.service
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 User=root
 WorkingDirectory=/etc/satlab/
 ExecStart=/etc/satlab/satlab_upstart
+ExecStop=/etc/satlab/satlab_down
+TimeoutStopSec=120
 
 [Install]
 WantedBy=multi-user.target

@@ -1,0 +1,188 @@
+#!/bin/bash
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+#
+# Cleanly stops Satlab Docker containers (and nested Podman containers inside
+# drone) before docker.service shuts down (Ubuntu equivalent of ChromeOS
+# satlab-compose-down.conf).
+
+set -u
+
+PODMAN_STOP_TIMEOUT_SEC="${PODMAN_STOP_TIMEOUT_SEC:-20}"
+COMPOSE_STOP_TIMEOUT_SEC="${COMPOSE_STOP_TIMEOUT_SEC:-2}"
+CONTAINER_STOP_TIMEOUT_SEC="${CONTAINER_STOP_TIMEOUT_SEC:-5}"
+DOCKER_CMD_GRACE_SEC="${DOCKER_CMD_GRACE_SEC:-10}"
+
+if ! command -v docker >/dev/null 2>&1; then
+    echo "docker command not found; skipping Satlab container teardown."
+    exit 0
+fi
+
+# Avoid socket-activating a stopped docker.service via docker.socket.
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] && \
+    ! systemctl is-active --quiet docker.service; then
+    echo "docker.service is not active; skipping Satlab container teardown."
+    exit 0
+fi
+
+run_with_timeout() {
+    local timeout_sec="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout -k 5 "${timeout_sec}" "$@"
+    else
+        "$@"
+    fi
+}
+
+if ! run_with_timeout "${DOCKER_CMD_GRACE_SEC}" docker info >/dev/null 2>&1; then
+    echo "Docker daemon is not reachable; skipping Satlab container teardown."
+    exit 0
+fi
+
+container_status() {
+    run_with_timeout "${DOCKER_CMD_GRACE_SEC}" \
+        docker container inspect -f '{{if .State}}{{.State.Status}}{{end}}' -- "$1" 2>/dev/null || true
+}
+
+disarm_restart() {
+    local name="$1"
+    if [ -n "$(container_status "${name}")" ]; then
+        run_with_timeout "${DOCKER_CMD_GRACE_SEC}" \
+            docker update --restart=no "${name}" >/dev/null 2>&1 || true
+    fi
+}
+
+stop_container_if_active() {
+    local name="$1"
+    local timeout_sec="${2:-${CONTAINER_STOP_TIMEOUT_SEC}}"
+    local status
+    status="$(container_status "${name}")"
+    case "${status}" in
+        running|restarting|paused)
+            echo "Stopping container ${name} (status=${status})..."
+            run_with_timeout "$((timeout_sec + DOCKER_CMD_GRACE_SEC))" \
+                docker stop -t "${timeout_sec}" "${name}" || true
+            ;;
+    esac
+}
+
+echo "Starting Satlab pre-shutdown container teardown..."
+
+# Stop orchestrator and auto-update containers first so nothing starts or
+# revives Satlab services while the stack is being torn down. Disarm compose's
+# restart policy so dockerd does not auto-restart it before satlab_upstart runs
+# on the next boot.
+disarm_restart compose
+stop_container_if_active compose "${COMPOSE_STOP_TIMEOUT_SEC}"
+stop_container_if_active watchtower
+stop_container_if_active update
+
+# Stop nested Podman containers inside drone before stopping drone itself so
+# Podman cleanly tears down conmon, overlayfs mounts, CNI interfaces, and
+# /var/lib/containers state, and drone cannot spawn new workloads afterward.
+if [ "$(container_status drone)" = "running" ]; then
+    echo "Stopping nested Podman containers inside drone..."
+    rc=0
+    run_with_timeout "${PODMAN_STOP_TIMEOUT_SEC}" \
+        docker exec drone sh -c '
+            command -v podman >/dev/null 2>&1 || exit 0
+            if command -v timeout >/dev/null 2>&1; then
+                exec timeout -k 5 "$2" podman stop --all -t "$1"
+            fi
+            exec podman stop --all -t "$1"
+        ' _ "${CONTAINER_STOP_TIMEOUT_SEC}" "${PODMAN_STOP_TIMEOUT_SEC}" || rc=$?
+    if [ "${rc}" -ne 0 ]; then
+        echo "Note: nested podman stop inside drone exited with status ${rc}; continuing teardown."
+    fi
+fi
+disarm_restart drone
+stop_container_if_active drone
+
+# Disarm dhcp's --restart always policy so dockerd does not crash-loop dhcp
+# before satlab_network creates br0 on the next boot.
+disarm_restart dhcp
+
+# Stop all remaining active Satlab containers in parallel: Compose-managed
+# services (com.docker.compose.project=default), standalone Satlab containers
+# (satlab_remote_access, dhcp), and ephemeral containers (restart policy
+# "no"/unset, such as dynamic servod or test containers). Unrelated host
+# containers with --restart unless-stopped/always/on-failure are left for
+# dockerd so Docker preserves their auto-restart behavior across reboot.
+mapfile -t active_ids < <(
+    run_with_timeout "${DOCKER_CMD_GRACE_SEC}" docker ps -q 2>/dev/null | sed '/^$/d' || true
+)
+stop_ids=()
+disarm_ids=()
+if [ "${#active_ids[@]}" -gt 0 ]; then
+    while IFS='|' read -r cid name project restart_policy; do
+        [ -n "${cid}" ] || continue
+        name="${name#/}"
+        if [ "${project}" = "default" ]; then
+            if [ "${restart_policy}" = "always" ]; then
+                disarm_ids+=("${cid}")
+            fi
+            stop_ids+=("${cid}")
+        elif [ "${name}" = "satlab_remote_access" ] || [ "${name}" = "dhcp" ] || \
+            [ -z "${restart_policy}" ] || [ "${restart_policy}" = "no" ]; then
+            stop_ids+=("${cid}")
+        fi
+    done < <(
+        run_with_timeout "${DOCKER_CMD_GRACE_SEC}" docker container inspect -f \
+            '{{.Id}}|{{.Name}}|{{if and .Config .Config.Labels}}{{index .Config.Labels "com.docker.compose.project"}}{{end}}|{{if .HostConfig}}{{.HostConfig.RestartPolicy.Name}}{{end}}' \
+            -- "${active_ids[@]}" 2>/dev/null || true
+    )
+fi
+
+if [ "${#disarm_ids[@]}" -gt 0 ]; then
+    run_with_timeout "${DOCKER_CMD_GRACE_SEC}" \
+        docker update --restart=no "${disarm_ids[@]}" >/dev/null 2>&1 || true
+fi
+
+if [ "${#stop_ids[@]}" -gt 0 ]; then
+    echo "Stopping ${#stop_ids[@]} Satlab Docker container(s)..."
+    run_with_timeout "$((CONTAINER_STOP_TIMEOUT_SEC + DOCKER_CMD_GRACE_SEC + 5))" \
+        docker stop -t "${CONTAINER_STOP_TIMEOUT_SEC}" "${stop_ids[@]}" || true
+fi
+
+# Remove stopped Compose-managed containers (equivalent to docker-compose down)
+# so dockerd does not prematurely restart restart:always services on boot and
+# docker-compose v1 starts cleanly on next boot. Leave default_satlab network
+# intact for any unrelated host containers attached to it.
+mapfile -t compose_all_ids < <(
+    run_with_timeout "${DOCKER_CMD_GRACE_SEC}" \
+        docker ps -aq --filter label=com.docker.compose.project=default 2>/dev/null | sed '/^$/d' || true
+)
+rm_ids=()
+always_compose_ids=()
+if [ "${#compose_all_ids[@]}" -gt 0 ]; then
+    while IFS='|' read -r cid status restart_policy; do
+        [ -n "${cid}" ] || continue
+        if [ "${restart_policy}" = "always" ]; then
+            always_compose_ids+=("${cid}")
+        fi
+        case "${status}" in
+            exited|created|dead)
+                rm_ids+=("${cid}")
+                ;;
+        esac
+    done < <(
+        run_with_timeout "${DOCKER_CMD_GRACE_SEC}" docker container inspect -f \
+            '{{.Id}}|{{if .State}}{{.State.Status}}{{end}}|{{if .HostConfig}}{{.HostConfig.RestartPolicy.Name}}{{end}}' \
+            -- "${compose_all_ids[@]}" 2>/dev/null || true
+    )
+fi
+
+if [ "${#always_compose_ids[@]}" -gt 0 ]; then
+    run_with_timeout "${DOCKER_CMD_GRACE_SEC}" \
+        docker update --restart=no "${always_compose_ids[@]}" >/dev/null 2>&1 || true
+fi
+
+if [ "${#rm_ids[@]}" -gt 0 ]; then
+    echo "Removing ${#rm_ids[@]} stopped Compose container(s)..."
+    run_with_timeout "$((DOCKER_CMD_GRACE_SEC + 5))" \
+        docker container rm -- "${rm_ids[@]}" >/dev/null 2>&1 || true
+fi
+
+echo "Satlab container teardown complete."
