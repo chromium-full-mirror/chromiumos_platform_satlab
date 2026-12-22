@@ -262,8 +262,7 @@ export class TestBuildController {
             this.patchState({resolution: matched, error: false});
           }),
           catchError(() => {
-            this.resetDriveState();
-            this.patchState({resolution: null, error: true});
+            this.patchState({error: true});
             return EMPTY;
           }),
           finalize(() => this.patchState({loading: false})),

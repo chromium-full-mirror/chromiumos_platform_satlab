@@ -67,6 +67,7 @@ import {TechnicalDetailsComponent} from '../technical-details/technical-details.
 import {buildRunAllDetails} from '../technical-details/technical-details-helpers';
 import {
   explicitTestBuild,
+  reconcileChoice,
   testBuildSummary,
 } from '../test-build-field/test-build-choice';
 import {TestBuildFieldComponent} from '../test-build-field/test-build-field.component';
@@ -729,22 +730,13 @@ export class RunAllDialogComponent implements OnDestroy {
     const retained = new Map<string, ITestBuildFieldState>();
     for (const [id, state] of this.testBuildStatesById()) {
       const res = this.resolutionsById().get(id);
-      if (!state.value) {
-        continue;
-      }
-      const previous = state.resolution?.input;
-      const current = res?.input;
-      if (
-        hasTestBuildPicker(res) &&
-        current &&
-        current.kind === previous?.kind &&
-        (current.kind !== 'drive_archive' ||
-          (previous.kind === 'drive_archive' &&
-            current.driveType === previous.driveType))
-      ) {
-        retained.set(id, state);
-      } else {
-        this.clearedOverrides.update(ids => [...ids, id]);
+      const next = reconcileChoice(state, res);
+      if (next) {
+        retained.set(id, next);
+      } else if (state.value || state.choice) {
+        this.clearedOverrides.update(ids =>
+          ids.includes(id) ? ids : [...ids, id]
+        );
       }
     }
     this.testBuildStatesById.set(retained);

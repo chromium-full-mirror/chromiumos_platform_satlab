@@ -92,6 +92,30 @@ describe('test build choices', () => {
       evaluateChoice(res, initialChoice(drive), 'file').testTarget
     ).toBeUndefined();
   });
+  it('blocks an unconfirmed target across refreshes until the target is not selectable', () => {
+    const choice = {
+      ...initialChoice(android),
+      branch: 'other',
+      targetCheck: 'loading' as const,
+    };
+    const loading = evaluateChoice(res, choice, '123');
+    expect(loading.issue).toBe('Loading targets');
+    expect(loading.targets).toEqual([]);
+    const failed = {...choice, targetCheck: 'failed' as const};
+    expect(evaluateChoice(res, failed, '123').issue).toBe(
+      'Targets unavailable'
+    );
+
+    const refreshed = reconcileChoice({...state, choice}, {...res});
+    expect(refreshed?.issue).toBe('Loading targets');
+    expect(refreshed?.isValid).toBeFalse();
+    const fixedTarget = reconcileChoice(refreshed!, {
+      ...res,
+      input: {...android, targetSelectable: false},
+    });
+    expect(fixedTarget?.issue).toBe('');
+    expect(fixedTarget?.isValid).toBeTrue();
+  });
   it('keeps compatible choices and incomplete edits across refreshes', () => {
     const changed = {
       ...state,

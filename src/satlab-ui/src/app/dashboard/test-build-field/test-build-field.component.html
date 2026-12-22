@@ -14,9 +14,60 @@
   </div>
   <div [id]="editorId" class="contents">
   <ng-container *ngIf="showEditor()">
+  @if (inputs().length > 1 || choice()) {
+    <div class="flex min-h-8 flex-wrap items-center gap-2 text-[#3c4043]">
+      @if (inputs().length > 1) {
+        <div
+          #sourceGroup
+          class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]"
+          role="radiogroup"
+          [attr.aria-label]="'Test source: ' + label"
+          data-testid="test-source"
+        >
+          <span class="font-medium">Test source</span>
+          @for (source of inputs(); track source.kind) {
+            <label class="flex cursor-pointer items-center gap-1.5 py-1.5">
+              <input
+                type="radio"
+                [name]="editorId"
+                [value]="source.kind"
+                [checked]="source.kind === options().input?.kind"
+                (change)="changeSource(source)"
+                [attr.data-testid]="'source-' + source.kind"
+              />
+              {{ source.kind === 'android_build' ? 'Android Build' : 'Google Drive' }}
+            </label>
+          }
+        </div>
+      }
+      @if (choice()) {
+        <button
+          type="button"
+          class="field-link-btn ml-auto text-xs font-medium"
+          [attr.aria-label]="'Reset to default: ' + label"
+          (click)="onReset()"
+          data-testid="reset-test-source"
+        >Reset to default</button>
+      }
+    </div>
+  }
+  <app-test-build-options
+    class="mb-2.5"
+    *ngIf="androidInput() as android"
+    [config]="android"
+    [branch]="options().active?.branch || ''"
+    [target]="options().active?.target || ''"
+    [targetRequired]="options().targetRequired"
+    [board]="board"
+    [model]="model"
+    [contextLabel]="label"
+    (branchChange)="changeBranch($event)"
+    (targetChange)="changeTarget($event)"
+    (targetsStateChange)="onTargetsStateChange($event)"
+  />
   <app-build-autocomplete-field
     #androidField
-    *ngIf="androidInput() as android; else nonAndroidTpl"
+    *ngIf="androidInput(); else nonAndroidTpl"
     [label]="label"
     inputName="testBuild"
     placeholder="Select or enter an Android build ID"
@@ -25,18 +76,15 @@
     [required]="isRequired()"
     [cycleBuild]="defaultBuildId()"
     cycleTag="(Default)"
-    [overridden]="isOverridden()"
+    [overridden]="!choice() && isOverridden()"
     [overrideLabel]="overrideLabel()"
     (resetToCycle)="onReset()"
     [defaultHint]="defaultHint()"
     [board]="board"
     [model]="model"
-    [targets]="android.targets"
-    [branchLookupTargets]="android.branchLookupTargets"
-    [fixedBranch]="android.branchLocked ? android.defaultBranch : ''"
-    [defaultBranch]="android.branchLocked ? '' : android.defaultBranch"
-    [allowBranchSwitch]="!android.branchLocked"
-    [autoOpenBranchPicker]="isRequired()"
+    [targets]="options().targets"
+    [fixedBranch]="options().active?.branch || ''"
+    [allowBranchSwitch]="false"
     inputTestId="test-build-input"
     hintTestId="test-build-hint"
     overrideCueTestId="test-build-override-cue"
@@ -69,11 +117,11 @@
       [resolving]="ctrlState().loading"
       [error]="ctrlState().driveError"
       [value]="valueSig()"
-      [label]="label"
+      [label]="inputs().length > 1 && collapsible() ? 'Drive archive' : label"
       [required]="isRequired()"
       [defaultHint]="defaultHint()"
-      [defaultBuild]="resolution()?.defaultBuild"
-      [overridden]="isOverridden()"
+      [defaultBuild]="choice() ? undefined : resolution()?.defaultBuild"
+      [overridden]="!choice() && isOverridden()"
       [overrideLabel]="overrideLabel()"
       (valueChange)="emitUserValue($event)"
       (reset)="onReset()"
@@ -139,7 +187,7 @@
   </ng-template>
 
   <button
-    *ngIf="hasValue() && !isOverridden() && !isReadOnly()"
+    *ngIf="hasValue() && !choice() && !isOverridden() && !isReadOnly()"
     type="button"
     class="field-link-btn self-start px-4 text-xs font-medium"
     [attr.aria-label]="'Clear ' + label"
@@ -152,6 +200,11 @@
   </ng-container>
   </div>
 
+  @if (choiceCleared()) {
+    <div class="resolve-status px-4 text-xs" role="status" data-testid="test-choice-cleared">
+      Test build cleared. The previous input is no longer available.
+    </div>
+  }
   <div
     *ngIf="ctrlState().loading"
     class="suggestions-meta inline-flex items-center gap-1.5 px-4 text-xs"
@@ -177,7 +230,12 @@
     >
     <span>
       Couldn't resolve the default test build.
-      <ng-container *ngIf="allowManualFallback">You can still enter one above.</ng-container>
+      <ng-container *ngIf="resolution(); else manualFallbackPromptTpl">
+        Retry before launching.
+      </ng-container>
+      <ng-template #manualFallbackPromptTpl>
+        <ng-container *ngIf="allowManualFallback">You can still enter one above.</ng-container>
+      </ng-template>
     </span>
     <button
       type="button"

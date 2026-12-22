@@ -213,6 +213,7 @@
                 [board]="assignment.board"
                 [model]="assignment.model"
                 [preResolved]="res"
+                [savedChoice]="testBuildStatesById().get(preset.presetId)?.choice"
                 [value]="testBuildStatesById().get(preset.presetId)?.value || ''"
                 (stateChange)="onTestBuildState(preset.presetId, $event)"
                 (retryBatch)="retryResolveTestBuilds()"

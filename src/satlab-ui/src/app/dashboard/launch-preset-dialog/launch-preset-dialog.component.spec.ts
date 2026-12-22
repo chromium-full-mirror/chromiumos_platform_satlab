@@ -1,3 +1,5 @@
+import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
+import {MatAutocompleteHarness} from '@angular/material/autocomplete/testing';
 import {Clipboard} from '@angular/cdk/clipboard';
 import {Signal, WritableSignal} from '@angular/core';
 import {
@@ -211,6 +213,7 @@ describe('LaunchPresetDialogComponent', () => {
       [
         'getAndroidBuildBranch',
         'listBranches',
+        'listTestTargets',
         'listBuilds',
         'resolvePresetTestBuilds',
         'listDrive',
@@ -218,6 +221,7 @@ describe('LaunchPresetDialogComponent', () => {
     );
     suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
     suggestionsSpy.listBranches.and.returnValue(of([]));
+    suggestionsSpy.listTestTargets.and.returnValue(of([]));
     suggestionsSpy.listBuilds.and.returnValue(of([]));
     suggestionsSpy.resolvePresetTestBuilds.and.returnValue(of([]));
     suggestionsSpy.listDrive.and.returnValue(of([]));
@@ -3618,7 +3622,7 @@ describe('LaunchPresetDialogComponent', () => {
       ]);
       const reqField = query(reqFixture, 'test-build-field')!;
       expect(
-        reqField.querySelector('[data-testid="branch-picker"]')
+        reqField.querySelector('[data-testid="test-branch-select"]')
       ).not.toBeNull();
 
       TestBed.resetTestingModule();
@@ -3647,18 +3651,114 @@ describe('LaunchPresetDialogComponent', () => {
       optFixture.detectChanges();
       const optField = query(optFixture, 'test-build-field')!;
       expect(
-        optField.querySelector('[data-testid="branch-picker"]')
-      ).toBeNull();
-      optField
-        .querySelector<HTMLButtonElement>(
-          '[data-testid="toggle-branch-picker-btn"]'
-        )!
-        .click();
-      optFixture.detectChanges();
+        optField.querySelector('[data-testid="test-branch-select"]')
+      ).not.toBeNull();
       expect(suggestionsSpy.listBranches).toHaveBeenCalledOnceWith([
         'aosp_x86_64',
         'test_suites_x86_64',
       ]);
+    });
+
+    it('switches from Drive to Android and preserves the choices on a server rejection', async () => {
+      const fixture = await createDialog(
+        {
+          availablePools: ['pool-a'],
+          preset: makePreset({testBuild: 'OPTIONAL', requiresOsBuild: false}),
+        },
+        {
+          configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValue(
+              of([
+                {
+                  presetId: 'p-cts',
+                  suite: '',
+                  required: false,
+                  allowOverride: true,
+                  warnings: [],
+                  defaultBuild: {
+                    source: 'PINNED',
+                    buildId: 'pinned',
+                    displayName: 'default.zip',
+                    branch: '',
+                    device: '',
+                  },
+                  input: {
+                    kind: 'drive_archive',
+                    driveType: 'folder',
+                    pinnedVariants: [],
+                  },
+                  alternativeInputs: [
+                    {
+                      kind: 'android_build',
+                      targets: [],
+                      branchLookupTargets: ['lookup'],
+                      defaultBranch: 'main',
+                      branchLocked: false,
+                      targetSelectable: true,
+                      defaultTarget: '',
+                    },
+                  ],
+                },
+              ])
+            );
+            spy.listTestTargets.and.returnValue(of(['test-target']));
+          },
+        }
+      );
+      const click = (id: string) => {
+        query(fixture, id)!.click();
+        fixture.detectChanges();
+      };
+      expect(suggestionsSpy.listDrive).not.toHaveBeenCalled();
+      expect(suggestionsSpy.listTestTargets).not.toHaveBeenCalled();
+      click('toggle-test-build');
+      typeInto(fixture, 'test-build-input', 'previous-file');
+      click('source-android_build');
+      expect(internals(fixture).testBuild()).toBe('');
+      expect(submitBtn(fixture).disabled).toBeTrue();
+      typeInto(fixture, 'test-build-input', '123');
+      expect(submitBtn(fixture).disabled).toBeTrue();
+      const target = await TestbedHarnessEnvironment.loader(fixture).getHarness(
+        MatAutocompleteHarness.with({
+          selector: '[data-testid="test-target-input"]',
+        })
+      );
+      await target.selectOption({text: 'test-target'});
+      expect(internals(fixture).testBuild()).toBe('');
+      typeInto(fixture, 'test-build-input', '15999999');
+      click('toggle-test-build');
+      expect(text(fixture)).toContain('Android: 15999999 · test-target');
+      dashboardSpy.launchPreset.and.returnValue(
+        throwError(() => ({
+          code: 3,
+          message: 'Choose a build containing the requested archive.',
+        }))
+      );
+      submitBtn(fixture).click();
+      fixture.detectChanges();
+      expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          testSource: 'android_build',
+          testTarget: 'test-target',
+          testBuild: '15999999',
+        })
+      );
+      expect(text(fixture)).toContain(
+        'Choose a build containing the requested archive.'
+      );
+      click('toggle-test-build');
+      expect(query<HTMLInputElement>(fixture, 'test-build-input')?.value).toBe(
+        '15999999'
+      );
+      click('source-drive_archive');
+      expect(internals(fixture).testBuild()).toBe('');
+      expect(submitBtn(fixture).disabled).toBeFalse();
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      submitBtn(fixture).click();
+      const latest = dashboardSpy.launchPreset.calls.mostRecent().args[0];
+      expect(latest.testBuild).toBe('');
+      expect(latest.testTarget).toBeUndefined();
+      expect(latest.testSource).toBeUndefined();
     });
 
     it('keeps the optional archive list lazy and preserves the file across Hide and Change', async () => {
@@ -3717,6 +3817,188 @@ describe('LaunchPresetDialogComponent', () => {
         'custom.zip'
       );
     });
+
+    it('keeps build and choices across a failed OS refresh and blocks Launch until Retry succeeds (SRC-6)', fakeAsync(() => {
+      const initial = {
+        presetId: 'p-cts',
+        suite: '',
+        required: false,
+        allowOverride: true,
+        warnings: [],
+        defaultBuild: {
+          source: 'PINNED' as const,
+          buildId: 'pinned',
+          displayName: '',
+          device: '',
+          branch: 'main',
+        },
+        input: {
+          kind: 'android_build' as const,
+          targets: [],
+          branchLookupTargets: ['lookup'],
+          defaultBranch: 'main',
+          branchLocked: false,
+          targetSelectable: true,
+          defaultTarget: 't1',
+        },
+        alternativeInputs: [
+          {
+            kind: 'drive_archive' as const,
+            driveType: 'folder',
+            pinnedVariants: [],
+          },
+        ],
+      };
+      const fixture = createDialogSync(
+        {
+          availablePools: ['pool-a'],
+          preset: makePreset({testBuild: 'OPTIONAL'}),
+        },
+        {
+          configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValues(
+              of([initial]),
+              throwError(() => new Error('unavailable')),
+              of([initial])
+            );
+            spy.listTestTargets.and.returnValue(of(['t1', 't2']));
+          },
+        }
+      );
+      query(fixture, 'toggle-test-build')!.click();
+      fixture.detectChanges();
+      query(fixture, 'source-drive_archive')!.click();
+      fixture.detectChanges();
+      typeInto(fixture, 'test-build-input', 'file-123');
+      expect(submitBtn(fixture).disabled).toBeFalse();
+
+      typeInto(fixture, 'os-build-input', '15999999');
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+
+      expect(query(fixture, 'test-choice-cleared')).toBeNull();
+      expect(query(fixture, 'test-build-resolve-error')).not.toBeNull();
+      expect(query<HTMLInputElement>(fixture, 'test-build-input')?.value).toBe(
+        'file-123'
+      );
+      expect(submitBtn(fixture).disabled).toBeTrue();
+
+      query<HTMLButtonElement>(fixture, 'retry-resolve-btn')!.click();
+      fixture.detectChanges();
+      expect(query(fixture, 'test-build-resolve-error')).toBeNull();
+      expect(submitBtn(fixture).disabled).toBeFalse();
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      submitBtn(fixture).click();
+      expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          testBuild: 'file-123',
+          testSource: 'drive_archive',
+        })
+      );
+      expect(
+        dashboardSpy.launchPreset.calls.mostRecent().args[0].testTarget
+      ).toBeUndefined();
+    }));
+
+    it('drops unchosen default targets when an OS refresh flips source and requires selecting a target (SRC-9)', fakeAsync(() => {
+      const androidInput = {
+        kind: 'android_build' as const,
+        targets: [],
+        branchLookupTargets: ['lookup'],
+        defaultBranch: 'main',
+        branchLocked: false,
+        targetSelectable: true,
+        defaultTarget: 't1',
+      };
+      const driveInput = {
+        kind: 'drive_archive' as const,
+        driveType: 'folder',
+        pinnedVariants: [],
+      };
+      const baseRes = {
+        presetId: 'p-cts',
+        suite: '',
+        required: false,
+        allowOverride: true,
+        warnings: [],
+        defaultBuild: {
+          source: 'PINNED' as const,
+          buildId: 'pinned',
+          displayName: '',
+          device: '',
+          branch: 'main',
+        },
+      };
+      const fixture = createDialogSync(
+        {
+          availablePools: ['pool-a'],
+          preset: makePreset({testBuild: 'OPTIONAL'}),
+        },
+        {
+          configureSuggestions: spy => {
+            spy.resolvePresetTestBuilds.and.returnValues(
+              of([
+                {
+                  ...baseRes,
+                  input: androidInput,
+                  alternativeInputs: [driveInput],
+                },
+              ]),
+              of([
+                {
+                  ...baseRes,
+                  input: driveInput,
+                  alternativeInputs: [{...androidInput, defaultTarget: ''}],
+                },
+              ])
+            );
+            spy.listTestTargets.and.returnValue(of(['t1', 't2']));
+          },
+        }
+      );
+      query(fixture, 'toggle-test-build')!.click();
+      fixture.detectChanges();
+      typeInto(fixture, 'test-build-input', '15555555');
+      expect(submitBtn(fixture).disabled).toBeFalse();
+
+      typeInto(fixture, 'os-build-input', '15999999');
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+
+      expect(query<HTMLInputElement>(fixture, 'test-build-input')?.value).toBe(
+        '15555555'
+      );
+      expect(submitBtn(fixture).disabled).toBeTrue();
+      const targetInput = query<HTMLInputElement>(
+        fixture,
+        'test-target-input'
+      )!;
+      targetInput.focus();
+      targetInput.dispatchEvent(new Event('focusin'));
+      fixture.detectChanges();
+      const panel = document.getElementById(
+        targetInput.getAttribute('aria-controls')!
+      )!;
+      const options = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          '[data-testid="test-target-option"]'
+        )
+      );
+      options.find(opt => opt.textContent?.includes('t2'))!.click();
+      fixture.detectChanges();
+      typeInto(fixture, 'test-build-input', '15666666');
+
+      expect(submitBtn(fixture).disabled).toBeFalse();
+      dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
+      submitBtn(fixture).click();
+      expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          testBuild: '15666666',
+          testSource: 'android_build',
+          testTarget: 't2',
+        })
+      );
+    }));
 
     it('updates canSubmit from dynamic server resolution and displays resolvedTestBuild in results and Technical details', async () => {
       const fixture = await createDialog(

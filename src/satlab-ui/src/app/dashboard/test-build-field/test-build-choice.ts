@@ -14,6 +14,11 @@ export interface ITestBuildChoice {
   readonly kind: IPresetTestBuildInput['kind'];
   readonly branch: string;
   readonly target: string;
+  /**
+   * Set until `target` is confirmed on a newly picked `branch`. Kept with the
+   * choice so that hiding the editor or an OS refresh cannot skip the check.
+   */
+  readonly targetCheck?: 'loading' | 'failed';
 }
 
 export function initialChoice(input: IPresetTestBuildInput): ITestBuildChoice {
@@ -59,14 +64,20 @@ export function evaluateChoice(
     value && targetRequired && active?.target !== android?.defaultTarget
       ? active?.target
       : undefined;
+  const targetCheck = android?.targetSelectable
+    ? choice?.targetCheck
+    : undefined;
   const targets = android?.targetSelectable
-    ? active?.target
+    ? active?.target && !targetCheck
       ? [active.target]
       : []
     : android?.targets ?? [];
   let issue = '';
   if (choice && !input) {
     issue = 'Source unavailable';
+  } else if (targetCheck) {
+    issue =
+      targetCheck === 'failed' ? 'Targets unavailable' : 'Loading targets';
   } else if (targetRequired && !active?.target) {
     issue = 'Target required';
   } else if (required && !value) {

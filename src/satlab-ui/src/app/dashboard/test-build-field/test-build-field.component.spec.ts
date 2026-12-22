@@ -1,3 +1,6 @@
+import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
+import {MatAutocompleteHarness} from '@angular/material/autocomplete/testing';
+import {MatSelectHarness} from '@angular/material/select/testing';
 import {Component, signal} from '@angular/core';
 import {
   ComponentFixture,
@@ -9,6 +12,7 @@ import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {NEVER, of, Subject, throwError} from 'rxjs';
 import {IDriveFile, IPresetTestBuildResolution} from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
+import {ITestBuildChoice} from './test-build-choice';
 import {TestBuildFieldComponent} from './test-build-field.component';
 import {
   ITestBuildFieldState,
@@ -29,6 +33,7 @@ import {
       [allowManualFallback]="allowManualFallback()"
       [fallbackRequired]="fallbackRequired()"
       [preResolved]="preResolved()"
+      [savedChoice]="savedChoice()"
       (retryBatch)="batchRetries = batchRetries + 1"
       (valueChange)="onValueChange($event)"
       (stateChange)="onStateChange($event)"
@@ -54,6 +59,7 @@ class TestHostComponent {
   readonly preResolved = signal<IPresetTestBuildResolution | undefined>(
     undefined
   );
+  readonly savedChoice = signal<ITestBuildChoice | undefined>(undefined);
   batchRetries = 0;
   readonly latestState = signal<ITestBuildFieldState | null>(null);
   readonly emittedValues: string[] = [];
@@ -67,6 +73,7 @@ class TestHostComponent {
   onStateChange(next: ITestBuildFieldState): void {
     this.emittedStates.push(next);
     this.latestState.set(next);
+    this.savedChoice.set(next.choice);
   }
 }
 
@@ -149,6 +156,7 @@ describe('TestBuildFieldComponent', () => {
       [
         'getAndroidBuildBranch',
         'listBranches',
+        'listTestTargets',
         'listBuilds',
         'resolvePresetTestBuilds',
         'listDrive',
@@ -156,6 +164,7 @@ describe('TestBuildFieldComponent', () => {
     );
     spy.getAndroidBuildBranch.and.returnValue(of(''));
     spy.listBranches.and.returnValue(of([]));
+    spy.listTestTargets.and.returnValue(of([]));
     spy.listBuilds.and.returnValue(of([]));
     spy.resolvePresetTestBuilds.and.returnValue(of([]));
     spy.listDrive.and.returnValue(of([]));
@@ -213,10 +222,7 @@ describe('TestBuildFieldComponent', () => {
     expect(spy.listBuilds).toHaveBeenCalledWith('brya', 'git_main-cts', [
       'test_suites_x86_64',
     ]);
-    // Unlocked defaultBranch keeps "Change branch" visible.
-    expect(query(el, 'toggle-branch-picker-btn')?.textContent?.trim()).toBe(
-      'Change branch'
-    );
+    expect(query(el, 'test-branch-select')).not.toBeNull();
     expect(host.latestState()).toEqual(
       jasmine.objectContaining({value: '', required: false, isValid: true})
     );
@@ -233,6 +239,241 @@ describe('TestBuildFieldComponent', () => {
     expect(host.value()).toBe('');
     expect(query(el, 'test-build-override-cue')).toBeNull();
   });
+
+  it('clears dependent values in order and scopes build suggestions to the chosen target', async () => {
+    const {el, fixture, host} = setup(s => {
+      s.listBranches.and.returnValue(of(['main', 'other']));
+      s.listTestTargets.and.callFake(b =>
+        of(b === 'other' ? ['second'] : ['first', 'second'])
+      );
+      s.resolvePresetTestBuilds.and.returnValue(
+        of([
+          androidResolution({
+            input: {
+              kind: 'android_build',
+              targets: ['lookup-only'],
+              branchLookupTargets: ['lookup'],
+              defaultBranch: 'main',
+              branchLocked: false,
+              targetSelectable: true,
+              defaultTarget: 'first',
+            },
+          }),
+        ])
+      );
+    });
+    const loader = TestbedHarnessEnvironment.loader(fixture);
+    const branch = await loader.getHarness(MatSelectHarness);
+    const target = await loader.getHarness(
+      MatAutocompleteHarness.with({
+        selector: '[data-testid="test-target-input"]',
+      })
+    );
+    expect(query(el, 'test-source')).toBeNull();
+    expect(spy.listBuilds).toHaveBeenCalledOnceWith('brya', 'main', ['first']);
+    typeInto(fixture, el, '123');
+    await branch.clickOptions({text: 'other'});
+    expect(host.value()).toBe('');
+    expect(await target.getValue()).toBe('');
+    expect(spy.listTestTargets).toHaveBeenCalledWith('other');
+    expect(host.latestState()?.issue).toBe('Target required');
+    await target.selectOption({text: 'second'});
+    expect(spy.listBuilds).toHaveBeenCalledWith('brya', 'other', ['second']);
+    expect(host.latestState()?.issue).toBe('Build required');
+    expect(query(el, 'test-build-hint')?.textContent).toContain(
+      'Select or enter a build ID'
+    );
+    typeInto(fixture, el, '456');
+    expect(query(el, 'test-build-hint')).toBeNull();
+    expect(host.latestState()?.testTarget).toBe('second');
+    await target.clear();
+    expect(host.value()).toBe('');
+    expect(host.latestState()?.isValid).toBeFalse();
+    query(el, 'reset-test-source')!.click();
+    fixture.detectChanges();
+    expect(host.latestState()?.isValid).toBeTrue();
+    expect(await branch.getValueText()).toBe('main');
+    expect(await target.getValue()).toBe('first');
+  });
+
+  it('keeps the current target when listed on the new branch and waits while loading or failed', async () => {
+    const otherTargets$ = new Subject<string[]>();
+    const retryTargets$ = new Subject<string[]>();
+    const {el, fixture, host} = setup(s => {
+      s.listBranches.and.returnValue(of(['main', 'other', 'broken']));
+      s.listTestTargets.and.returnValues(
+        of(['first', 'second']),
+        otherTargets$,
+        throwError(() => new Error('unavailable')),
+        retryTargets$
+      );
+      s.resolvePresetTestBuilds.and.returnValue(
+        of([
+          androidResolution({
+            input: {
+              kind: 'android_build',
+              targets: [],
+              branchLookupTargets: ['lookup'],
+              defaultBranch: 'main',
+              branchLocked: false,
+              targetSelectable: true,
+              defaultTarget: 'first',
+            },
+          }),
+        ])
+      );
+    });
+    const loader = TestbedHarnessEnvironment.loader(fixture);
+    const branch = await loader.getHarness(MatSelectHarness);
+    const target = await loader.getHarness(
+      MatAutocompleteHarness.with({
+        selector: '[data-testid="test-target-input"]',
+      })
+    );
+    typeInto(fixture, el, '123');
+    await branch.clickOptions({text: 'other'});
+    expect(host.value()).toBe('');
+    expect(host.latestState()?.isValid).toBeFalse();
+    expect(host.latestState()?.issue).toBe('Loading targets');
+
+    typeInto(fixture, el, '456');
+    expect(host.latestState()?.isValid).toBeFalse();
+
+    otherTargets$.next(['first', 'third']);
+    otherTargets$.complete();
+    fixture.detectChanges();
+    expect(await target.getValue()).toBe('first');
+    expect(host.latestState()?.isValid).toBeTrue();
+
+    await branch.clickOptions({text: 'broken'});
+    expect(host.value()).toBe('');
+    expect(host.latestState()?.isValid).toBeFalse();
+    expect(host.latestState()?.issue).toBe('Targets unavailable');
+    typeInto(fixture, el, '789');
+    expect(host.latestState()?.isValid).toBeFalse();
+
+    query<HTMLButtonElement>(el, 'retry-test-targets-btn')!.click();
+    fixture.detectChanges();
+    retryTargets$.next(['only-broken']);
+    retryTargets$.complete();
+    fixture.detectChanges();
+    expect(await target.getValue()).toBe('');
+    expect(host.value()).toBe('');
+    expect(host.latestState()?.issue).toBe('Target required');
+    expect(host.latestState()?.isValid).toBeFalse();
+  });
+
+  for (const batch of [false, true]) {
+    it(`stops waiting for targets when a refresh makes them fixed (${
+      batch ? 'batch' : 'own'
+    } resolution)`, async () => {
+      const resolution = (targetSelectable: boolean) =>
+        androidResolution({
+          input: {
+            kind: 'android_build',
+            targets: ['fixed'],
+            branchLookupTargets: ['lookup'],
+            defaultBranch: 'main',
+            branchLocked: false,
+            targetSelectable,
+            defaultTarget: 'first',
+          },
+        });
+      const resolutions$ = new Subject<IPresetTestBuildResolution[]>();
+      const {el, fixture, host} = setup(
+        s => {
+          s.listBranches.and.returnValue(of(['main', 'other']));
+          s.listTestTargets.and.callFake(b =>
+            b === 'other' ? NEVER : of(['first'])
+          );
+          s.resolvePresetTestBuilds.and.returnValue(resolutions$);
+        },
+        h => {
+          if (batch) h.preResolved.set(resolution(true));
+        }
+      );
+      const refresh = (targetSelectable: boolean) => {
+        if (batch) {
+          host.preResolved.set(resolution(targetSelectable));
+        } else {
+          resolutions$.next([resolution(targetSelectable)]);
+        }
+        fixture.detectChanges();
+      };
+      refresh(true);
+      const branch = await TestbedHarnessEnvironment.loader(fixture).getHarness(
+        MatSelectHarness
+      );
+      await branch.clickOptions({text: 'other'});
+      typeInto(fixture, el, '123');
+      expect(host.latestState()?.issue).toBe('Loading targets');
+
+      refresh(false);
+      expect(host.latestState()?.issue).toBe('');
+      expect(host.latestState()?.isValid).toBeTrue();
+      expect(host.latestState()?.choice?.branch).toBe('other');
+      expect(host.value()).toBe('123');
+    });
+  }
+
+  it('drops the target check together with a choice cleared by the batch owner', async () => {
+    const res = androidResolution({
+      input: {
+        kind: 'android_build',
+        targets: [],
+        branchLookupTargets: ['lookup'],
+        defaultBranch: 'main',
+        branchLocked: false,
+        targetSelectable: true,
+        defaultTarget: 'first',
+      },
+    });
+    const {fixture, host} = setup(
+      s => {
+        s.listBranches.and.returnValue(of(['main', 'other']));
+        s.listTestTargets.and.callFake(b =>
+          b === 'other'
+            ? throwError(() => new Error('unavailable'))
+            : of(['first'])
+        );
+      },
+      h => h.preResolved.set(res)
+    );
+    const branch = await TestbedHarnessEnvironment.loader(fixture).getHarness(
+      MatSelectHarness
+    );
+    await branch.clickOptions({text: 'other'});
+    expect(host.latestState()?.issue).toBe('Targets unavailable');
+
+    host.savedChoice.set(undefined);
+    host.preResolved.set({...res});
+    fixture.detectChanges();
+    expect(host.latestState()?.choice).toBeUndefined();
+    expect(host.latestState()?.issue).toBeUndefined();
+    expect(host.latestState()?.isValid).toBeTrue();
+  });
+
+  it('drops the previous source on an incompatible OS refresh', fakeAsync(() => {
+    const {el, fixture, host} = setup(s =>
+      s.resolvePresetTestBuilds.and.returnValues(
+        of([
+          androidResolution({alternativeInputs: [driveResolution().input!]}),
+        ]),
+        of([androidResolution()])
+      )
+    );
+    expect(spy.listDrive).not.toHaveBeenCalled();
+    query(el, 'source-drive_archive')!.click();
+    fixture.detectChanges();
+    typeInto(fixture, el, 'file-id');
+    host.osBuild.set('999');
+    fixture.detectChanges();
+    tick(TEST_BUILD_DEBOUNCE_MS);
+    fixture.detectChanges();
+    expect(host.value()).toBe('');
+    expect(query(el, 'test-choice-cleared')).not.toBeNull();
+    expect(query(el, 'test-source')).toBeNull();
+  }));
 
   it('uses batch results for Drive and Android without resolving per row', () => {
     const {fixture, host, el} = setup(undefined, h => {
@@ -409,6 +650,7 @@ describe('TestBuildFieldComponent', () => {
       [
         'getAndroidBuildBranch',
         'listBranches',
+        'listTestTargets',
         'listBuilds',
         'resolvePresetTestBuilds',
         'listDrive',
@@ -416,6 +658,7 @@ describe('TestBuildFieldComponent', () => {
     );
     spy.getAndroidBuildBranch.and.returnValue(of(''));
     spy.listBranches.and.returnValue(of([]));
+    spy.listTestTargets.and.returnValue(of([]));
     spy.listBuilds.and.returnValue(of([]));
     spy.listDrive.and.returnValue(of([]));
     spy.resolvePresetTestBuilds.and.returnValues(
@@ -467,28 +710,48 @@ describe('TestBuildFieldComponent', () => {
     );
   }));
 
-  it('shows warnings and resolve errors with inline Retry and respects fallbackRequired', () => {
+  it('shows warnings, respects fallbackRequired on initial error, and blocks post-resolution errors until Retry (SRC-6)', async () => {
     const {fixture, host, el} = setup(
       s => {
         s.resolvePresetTestBuilds.and.returnValues(
+          throwError(() => new Error('unavailable')),
           of([
             androidResolution({
               warnings: ['Pin lookup timed out.', 'Using OS build.'],
+              alternativeInputs: [driveResolution().input!],
+              input: {
+                kind: 'android_build',
+                targets: [],
+                branchLookupTargets: ['lookup'],
+                defaultBranch: 'main',
+                branchLocked: false,
+                targetSelectable: true,
+                defaultTarget: 'first',
+              },
             }),
           ]),
-          throwError(() => new Error('unavailable'))
+          throwError(() => new Error('unavailable')),
+          of([
+            androidResolution({
+              alternativeInputs: [driveResolution().input!],
+              input: {
+                kind: 'android_build',
+                targets: [],
+                branchLookupTargets: ['lookup'],
+                defaultBranch: 'main',
+                branchLocked: false,
+                targetSelectable: true,
+                defaultTarget: 'first',
+              },
+            }),
+          ])
         );
+        s.listBranches.and.returnValue(of(['main', 'other']));
+        s.listTestTargets.and.returnValue(of(['first', 'second']));
       },
       h => h.fallbackRequired.set(true)
     );
 
-    expect(query(el, 'test-build-warnings')?.textContent).toContain(
-      'Pin lookup timed out. · Using OS build.'
-    );
-    expect(host.latestState()?.required).toBeFalse();
-
-    query<HTMLButtonElement>(el, 'retry-resolve-btn')!.click();
-    fixture.detectChanges();
     expect(query(el, 'test-build-resolve-error')).not.toBeNull();
     expect(host.latestState()?.error).toBeTrue();
     expect(host.latestState()?.required).toBeTrue();
@@ -496,6 +759,46 @@ describe('TestBuildFieldComponent', () => {
     typeInto(fixture, el, '123');
     expect(query(el, 'test-build-override-cue')).toBeNull();
     expect(query(el, 'test-build-reset-btn')?.textContent).toContain('Clear');
+    expect(host.latestState()?.isValid).toBeTrue();
+
+    query<HTMLButtonElement>(el, 'retry-resolve-btn')!.click();
+    fixture.detectChanges();
+    expect(query(el, 'test-build-warnings')?.textContent).toContain(
+      'Pin lookup timed out. · Using OS build.'
+    );
+    expect(host.latestState()?.required).toBeFalse();
+
+    const loader = TestbedHarnessEnvironment.loader(fixture);
+    const branch = await loader.getHarness(MatSelectHarness);
+    const target = await loader.getHarness(
+      MatAutocompleteHarness.with({
+        selector: '[data-testid="test-target-input"]',
+      })
+    );
+    await branch.clickOptions({text: 'other'});
+    await target.selectOption({text: 'second'});
+    typeInto(fixture, el, '15999999');
+
+    query<HTMLButtonElement>(el, 'retry-resolve-btn')!.click();
+    fixture.detectChanges();
+    expect(query(el, 'test-build-resolve-error')?.textContent).toContain(
+      'Retry before launching.'
+    );
+    expect(query(el, 'test-choice-cleared')).toBeNull();
+    expect(host.value()).toBe('15999999');
+    expect(host.latestState()?.choice).toEqual({
+      kind: 'android_build',
+      branch: 'other',
+      target: 'second',
+    });
+    expect(host.latestState()?.isValid).toBeFalse();
+
+    query<HTMLButtonElement>(el, 'retry-resolve-btn')!.click();
+    fixture.detectChanges();
+    expect(query(el, 'test-build-resolve-error')).toBeNull();
+    expect(host.value()).toBe('15999999');
+    expect(host.latestState()?.testTarget).toBe('second');
+    expect(host.latestState()?.isValid).toBeTrue();
   });
 
   it('announces the initial lookup even without a manual field', () => {

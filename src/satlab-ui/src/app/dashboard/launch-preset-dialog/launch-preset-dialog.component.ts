@@ -244,6 +244,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
         (!this.hasEditedOsBuild() &&
           this.preset.testBuild !== 'REQUIRED' &&
           !this.testBuildState()?.resolution)) &&
+      this.testBuildState()?.isValid !== false &&
       (!this.testBuildRequired() ||
         (this.testBuildState()?.resolution?.allowOverride !== false &&
           Boolean(this.testBuild().trim()))) &&

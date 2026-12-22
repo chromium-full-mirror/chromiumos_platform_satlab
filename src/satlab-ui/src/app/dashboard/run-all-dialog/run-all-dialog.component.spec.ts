@@ -1,3 +1,6 @@
+import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
+import {MatAutocompleteHarness} from '@angular/material/autocomplete/testing';
+import {MatSelectHarness} from '@angular/material/select/testing';
 import {WritableSignal} from '@angular/core';
 import {
   ComponentFixture,
@@ -9,7 +12,7 @@ import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {By} from '@angular/platform-browser';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
-import {of, Subject, throwError} from 'rxjs';
+import {NEVER, Observable, of, Subject, throwError} from 'rxjs';
 import {IDut} from '../../models/dut';
 import {
   IAssignmentView,
@@ -199,6 +202,7 @@ interface IRunAllTestApi {
   toggleExcludedDetails(): void;
   resetOsBuild(): void;
   submit(): void;
+  retryResolveTestBuilds(): void;
 }
 
 describe('RunAllDialogComponent', () => {
@@ -229,6 +233,7 @@ describe('RunAllDialogComponent', () => {
       [
         'getAndroidBuildBranch',
         'listBranches',
+        'listTestTargets',
         'listBuilds',
         'resolvePresetTestBuilds',
         'listDrive',
@@ -3636,6 +3641,92 @@ describe('RunAllDialogComponent', () => {
       dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
     }
 
+    it('preserves the incomplete source selection across Hide and sends only checked overrides', async () => {
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset(),
+              makePreset({presetId: 'p-sts', displayName: 'Second'}),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.listTestTargets.and.returnValue(of(['selected-target']));
+            s.resolvePresetTestBuilds.and.returnValue(
+              of([
+                {
+                  ...drivePicker,
+                  presetId: 'p-cts',
+                  required: false,
+                  alternativeInputs: [
+                    {
+                      kind: 'android_build',
+                      targets: [],
+                      branchLookupTargets: ['lookup'],
+                      defaultBranch: 'main',
+                      branchLocked: false,
+                      targetSelectable: true,
+                    },
+                  ],
+                },
+                {...androidPicker, presetId: 'p-sts'},
+              ])
+            );
+          },
+        }
+      );
+      expect(suggestionsSpy.listDrive).not.toHaveBeenCalled();
+      const toggle = () => {
+        query('toggle-test-build')!.click();
+        fixture.detectChanges();
+      };
+      toggle();
+      query('source-android_build')!.click();
+      fixture.detectChanges();
+      toggle();
+      expect(text('runnable-test-build-badge')).toBe('Target required');
+      expect(api.canSubmit()).toBeFalse();
+      toggle();
+      const picker = await TestbedHarnessEnvironment.loader(fixture).getHarness(
+        MatAutocompleteHarness.with({
+          selector: '[data-testid="test-target-input"]',
+        })
+      );
+      await picker.selectOption({text: 'selected-target'});
+      toggle();
+      expect(text('runnable-test-build-badge')).toBe('Build required');
+      expect(api.canSubmit()).toBeFalse();
+      toggleRow(0);
+      expect(api.canSubmit()).toBeTrue();
+      toggleRow(0);
+      toggle();
+      enterBuild('test-build-input', '123');
+      toggle();
+      expect(text('runnable-test-build-badge')).toBe(
+        'Android: 123 · selected-target'
+      );
+      expect(api.canSubmit()).toBeTrue();
+      dashboardSpy.launchAssignmentPresets.and.returnValue(
+        of(makeResult({errors: ['p-cts: Choose another Android build.']}))
+      );
+      api.submit();
+      fixture.detectChanges();
+      expect(
+        dashboardSpy.launchAssignmentPresets.calls.mostRecent().args[0]
+          .testBuildOverrides
+      ).toEqual({
+        'p-cts': {
+          testBuild: '123',
+          testSource: 'android_build',
+          testTarget: 'selected-target',
+        },
+      });
+      expect(el.textContent).toContain('Choose another Android build.');
+    });
+
     it('links each row toggle to its field and names inputs and reset buttons by preset', async () => {
       await createPickerDialog();
       query('pinned-variant-btn')!.click();
@@ -3646,9 +3737,11 @@ describe('RunAllDialogComponent', () => {
       const editor = document.getElementById(
         toggle.getAttribute('aria-controls')!
       )!;
-      expect(editor.querySelector('mat-label')?.textContent).toContain(
-        'Test build for CTS Core Suite'
-      );
+      expect(
+        editor.querySelector(
+          '[data-testid="test-build-android-field"] mat-label'
+        )?.textContent
+      ).toContain('Test build for CTS Core Suite');
       expect(
         editor
           .querySelector('[data-testid="test-build-reset-btn"]')
@@ -3713,6 +3806,131 @@ describe('RunAllDialogComponent', () => {
       );
     }));
 
+    describe('target check on a hidden row', () => {
+      const selectablePicker: IPresetTestBuildResolution = {
+        ...androidPicker,
+        input: {
+          kind: 'android_build',
+          targets: [],
+          branchLookupTargets: ['lookup'],
+          defaultBranch: 'main',
+          branchLocked: false,
+          targetSelectable: true,
+          defaultTarget: 'first',
+        },
+      };
+
+      function toggle(): void {
+        query('toggle-test-build')!.click();
+        fixture.detectChanges();
+      }
+
+      async function pickOtherBranchAndHide(
+        ...lookups: Array<Observable<string[]>>
+      ): Promise<void> {
+        await createDialog(
+          {
+            assignment: makeAssignment({
+              presets: [
+                makePreset(),
+                makePreset({presetId: 'p-gts', displayName: 'GTS'}),
+              ],
+            }),
+            availablePools: ['pool-main'],
+          },
+          {
+            configureSuggestions: s => {
+              s.listBranches.and.returnValue(of(['main', 'other']));
+              s.listTestTargets.and.returnValues(of(['first']), ...lookups);
+              s.resolvePresetTestBuilds.and.returnValue(of([selectablePicker]));
+            },
+          }
+        );
+        toggle();
+        const branch = await TestbedHarnessEnvironment.loader(
+          fixture
+        ).getHarness(MatSelectHarness);
+        await branch.clickOptions({text: 'other'});
+        enterBuild('test-build-input', '123');
+        toggle();
+      }
+
+      it('resumes a pending check on reopen and clears a target missing from the branch', async () => {
+        const reopened$ = new Subject<string[]>();
+        await pickOtherBranchAndHide(NEVER, reopened$);
+        expect(text('runnable-test-build-badge')).toBe('Loading targets');
+        expect(api.canSubmit()).toBeFalse();
+        // A refresh of the hidden row must not make the target valid either.
+        api.retryResolveTestBuilds();
+        fixture.detectChanges();
+        expect(text('runnable-test-build-badge')).toBe('Loading targets');
+        expect(api.canSubmit()).toBeFalse();
+
+        toggle();
+        expect(text('runnable-test-build-badge')).toBe('Loading targets');
+        expect(api.canSubmit()).toBeFalse();
+        reopened$.next(['second']);
+        fixture.detectChanges();
+        expect(text('runnable-test-build-badge')).toBe('Target required');
+        expect(api.canSubmit()).toBeFalse();
+      });
+
+      it('rechecks a failed target on reopen and keeps the build once it is listed', async () => {
+        const reopened$ = new Subject<string[]>();
+        await pickOtherBranchAndHide(
+          throwError(() => new Error('unavailable')),
+          reopened$
+        );
+        expect(text('runnable-test-build-badge')).toBe('Targets unavailable');
+
+        toggle();
+        expect(text('runnable-test-build-badge')).toBe('Loading targets');
+        expect(api.canSubmit()).toBeFalse();
+        reopened$.next(['first']);
+        fixture.detectChanges();
+        expect(text('runnable-test-build-badge')).toBe('Android: 123');
+        expect(api.canSubmit()).toBeTrue();
+      });
+    });
+
+    it('announces a repeatedly cleared source selection only once', async () => {
+      const withDrive: IPresetTestBuildResolution = {
+        ...androidPicker,
+        alternativeInputs: [drivePicker.input!],
+      };
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset(),
+              makePreset({presetId: 'p-gts', displayName: 'GTS'}),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s =>
+            s.resolvePresetTestBuilds.and.returnValue(of([withDrive])),
+        }
+      );
+      query('toggle-test-build')!.click();
+      fixture.detectChanges();
+      const refresh = (res: IPresetTestBuildResolution) => {
+        suggestionsSpy.resolvePresetTestBuilds.and.returnValue(of([res]));
+        api.retryResolveTestBuilds();
+        fixture.detectChanges();
+      };
+      for (let i = 0; i < 2; i++) {
+        query('source-drive_archive')!.click();
+        fixture.detectChanges();
+        refresh(androidPicker);
+        expect(
+          el.querySelectorAll('[data-testid="cleared-override"]').length
+        ).toBe(1);
+        refresh(withDrive);
+      }
+    });
+
     it('announces cleared choices when Retry returns a different picker', fakeAsync(() => {
       void createPickerDialog();
       tick();
@@ -3748,7 +3966,7 @@ describe('RunAllDialogComponent', () => {
       expect(api.canSubmit()).toBeTrue();
       query('toggle-test-build')!.click();
       fixture.detectChanges();
-      expect(query('toggle-branch-picker-btn')).not.toBeNull();
+      expect(query('test-branch-select')).not.toBeNull();
       enterBuild('test-build-input', ' 12345 ');
       query('toggle-test-build')!.click();
       fixture.detectChanges();
@@ -3871,6 +4089,7 @@ describe('RunAllDialogComponent', () => {
         [
           'getAndroidBuildBranch',
           'listBranches',
+          'listTestTargets',
           'listBuilds',
           'resolvePresetTestBuilds',
           'listDrive',
@@ -3965,6 +4184,7 @@ describe('RunAllDialogComponent', () => {
         [
           'getAndroidBuildBranch',
           'listBranches',
+          'listTestTargets',
           'listBuilds',
           'resolvePresetTestBuilds',
           'listDrive',

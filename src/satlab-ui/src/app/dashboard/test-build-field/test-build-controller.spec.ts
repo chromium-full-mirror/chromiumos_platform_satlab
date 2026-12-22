@@ -182,7 +182,7 @@ describe('TestBuildController', () => {
     expect(controller.state().error).toBeFalse();
   });
 
-  it('clears stale resolution and Drive state on RPC error and retries immediately', fakeAsync(() => {
+  it('keeps the previous resolution and Drive state on refresh RPC error and retries immediately', fakeAsync(() => {
     const driveRes = makeResolution('p-gts', {
       kind: 'drive_archive',
       driveType: 'GTS',
@@ -211,8 +211,10 @@ describe('TestBuildController', () => {
     });
     tick(TEST_BUILD_DEBOUNCE_MS);
     expect(controller.state().error).toBeTrue();
-    expect(controller.state().resolution).toBeNull();
-    expect(controller.state().driveFiles).toEqual([]);
+    expect(controller.state().resolution).toBe(driveRes);
+    expect(controller.state().driveFiles).toEqual([
+      {id: 'id-1', name: 'gts.zip'},
+    ]);
 
     // retry() executes immediately (0ms).
     controller.retry();
