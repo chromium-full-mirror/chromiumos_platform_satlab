@@ -1,0 +1,102 @@
+<div class="flex min-w-0 flex-col gap-4">
+  @let branches = branches$ | async;
+  @if (config.branchLocked) {
+    <div class="suggestions-meta text-xs" data-testid="test-branch-locked">
+      Test branch: <span class="branch-name">{{ branch || 'Not set' }}</span>
+    </div>
+  } @else if (branches) {
+    @let options = branchOptions(branches.items);
+    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-full">
+      <mat-label>Test branch</mat-label>
+      <mat-select
+        [aria-label]="'Test branch: ' + contextLabel"
+        [value]="branch"
+        [disabled]="options.length === 0"
+        (selectionChange)="selectBranch($event.value)"
+        panelClass="dashboard-select-panel build-branch-select-panel"
+        data-testid="test-branch-select"
+      >
+        @for (item of options; track item) {
+          <mat-option [value]="item" [title]="item" data-testid="test-branch-option">
+            {{ item }}
+          </mat-option>
+        }
+      </mat-select>
+      @if (branches.loading || branches.failed || !options.length) {
+        <mat-hint aria-live="polite">
+          @if (branches.loading) {
+            Loading branches…
+          } @else if (branches.failed) {
+            Couldn't load branches.
+            <button
+              type="button"
+              class="field-link-btn ml-1 cursor-pointer font-medium"
+              [attr.aria-label]="'Retry loading branches: ' + contextLabel"
+              (click)="loadBranches()"
+              data-testid="retry-test-branches-btn"
+            >Retry</button>
+          } @else if (!options.length) {
+            No branches found.
+          }
+        </mat-hint>
+      }
+    </mat-form-field>
+  }
+
+  @if (targetsState(); as targets) {
+    @let matches = filterTargets(targets.items);
+    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="w-full">
+      <mat-label>Test target</mat-label>
+      <input
+        #field
+        matInput
+        autocomplete="off"
+        [attr.aria-label]="'Test target: ' + contextLabel"
+        [ngModel]="search() ?? target"
+        [ngModelOptions]="{standalone: true}"
+        [disabled]="!targets.items.length"
+        [required]="targetRequired"
+        [errorStateMatcher]="targetError"
+        [matAutocomplete]="picker"
+        (input)="editTarget(field.value)"
+        (keydown.enter)="$event.preventDefault()"
+        data-testid="test-target-input"
+      />
+      <mat-autocomplete
+        #picker="matAutocomplete"
+        class="dashboard-select-panel build-autocomplete-panel"
+        (optionSelected)="targetChange.emit($event.option.value)"
+      >
+        @for (item of matches; track item) {
+          <mat-option [value]="item" [title]="item" data-testid="test-target-option">
+            {{ item }}
+          </mat-option>
+        }
+      </mat-autocomplete>
+      @if (!branch || targets.loading || targets.failed || !matches.length || !target) {
+        <mat-hint aria-live="polite">
+          @if (!branch) {
+            Select a test branch first.
+          } @else if (targets.loading) {
+            Loading targets…
+          } @else if (targets.failed) {
+            Couldn't load targets.
+            <button
+              type="button"
+              class="field-link-btn ml-1 cursor-pointer font-medium"
+              [attr.aria-label]="'Retry loading targets: ' + contextLabel"
+              (click)="loadTargets()"
+              data-testid="retry-test-targets-btn"
+            >Retry</button>
+          } @else if (!targets.items.length) {
+            No test targets found on this branch.
+          } @else if (!matches.length) {
+            No matching test targets.
+          } @else if (!target) {
+            Select a test target.
+          }
+        </mat-hint>
+      }
+    </mat-form-field>
+  }
+</div>
