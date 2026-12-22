@@ -71,6 +71,34 @@ export function getResolvedBuildLabel(
   return trimText(defaultBuild.displayName) || trimText(defaultBuild.buildId);
 }
 
+/**
+ * Formats a compact badge label summarizing a preset's resolved default test
+ * build for bulk-launch rows (empty when no default test build applies).
+ */
+export function formatResolvedTestBuildBadge(
+  resolution: IPresetTestBuildResolution | null | undefined
+): string {
+  if (!resolution) {
+    return '';
+  }
+  const db = resolution.defaultBuild;
+  const label = getResolvedBuildLabel(db);
+  switch (db.source) {
+    case 'PINNED':
+      return label ? `Pinned: ${label}` : 'Pinned';
+    case 'PINNED_MULTI_ARCH':
+      return label ? `Pinned: ${label}` : 'Multi-arch pin';
+    case 'TEST_BRANCH': {
+      const branch = trimText(db.branch);
+      return branch ? `Branch: ${branch}` : 'Test branch';
+    }
+    case 'OS_BUILD':
+      return 'Matches OS build';
+    default:
+      return '';
+  }
+}
+
 function formatProvenanceSuffix(defaultBuild: IResolvedTestBuild): string {
   const parts: string[] = [];
   const branch = trimText(defaultBuild.branch);

@@ -231,12 +231,14 @@ describe('RunAllDialogComponent', () => {
         'listBranches',
         'listBuilds',
         'resolvePresetTestBuilds',
+        'listDrive',
       ]
     );
     suggestionsSpy.getAndroidBuildBranch.and.returnValue(of(''));
     suggestionsSpy.listBranches.and.returnValue(of([]));
     suggestionsSpy.listBuilds.and.returnValue(of([]));
     suggestionsSpy.resolvePresetTestBuilds.and.returnValue(of([]));
+    suggestionsSpy.listDrive.and.returnValue(of([]));
     options.configureSuggestions?.(suggestionsSpy);
     dialogRefStub = {
       disableClose: false,
@@ -3414,7 +3416,7 @@ describe('RunAllDialogComponent', () => {
       expectRecoverableSingleChoice();
     }));
 
-    it('resolves skip-provisioning GTS against the exact OS build sent on launch', fakeAsync(() => {
+    it('resolves a skip-provisioning GTS badge against the exact OS build sent on launch', fakeAsync(() => {
       void createDialog(
         {
           assignment: makeAssignment({
@@ -3444,6 +3446,9 @@ describe('RunAllDialogComponent', () => {
       enterBuild('run-all-os-build-input', '15999999');
       tick(TEST_BUILD_DEBOUNCE_MS);
       fixture.detectChanges();
+      expect(text('runnable-test-build-badge')).toBe(
+        'Pinned: android-gts-13.zip'
+      );
 
       toggleRow(0);
       expect(query('run-all-os-build-input')).toBeNull();
@@ -3451,12 +3456,47 @@ describe('RunAllDialogComponent', () => {
         suggestionsSpy.resolvePresetTestBuilds.calls.mostRecent().args[0]
           .osBuild
       ).toBe('');
+      expect(text('runnable-test-build-badge')).toBe(
+        'Pinned: android-gts-12.zip'
+      );
       dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
       api.submit();
       expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
         jasmine.objectContaining({osBuild: '', presetIds: ['p-gts']})
       );
     }));
+
+    it('does not launch with stale defaults or leave stale validation when a requirement disappears', async () => {
+      const retry = new Subject<IPresetTestBuildResolution[]>();
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset(),
+              makePreset({presetId: 'p-sts', requiresOsBuild: false}),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.returnValues(
+              of([drivePicker]),
+              retry
+            );
+          },
+        }
+      );
+      expect(api.canSubmit()).toBeFalse();
+      toggleRow(0);
+      expect(query('runnable-test-build-badge')).toBeNull();
+      expect(api.canSubmit()).toBeFalse();
+      retry.next([{...drivePicker, required: false}]);
+      retry.complete();
+      fixture.detectChanges();
+      expect(query('required-test-build')).toBeNull();
+      expect(api.canSubmit()).toBeTrue();
+    });
 
     it('keeps rows and requires Retry when a promoted preset triggers a failed refresh', async () => {
       await createDialog(
@@ -3492,6 +3532,47 @@ describe('RunAllDialogComponent', () => {
       expect(api.canSubmit()).toBeTrue();
     });
 
+    it('shows filenames for collapsed Drive overrides and recommended variants but sends the ID', async () => {
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [makePreset({presetId: 'p-sts'})],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.returnValue(
+              of([{...drivePicker, required: false}])
+            );
+            s.listDrive.and.returnValue(
+              of([{id: 'file-id', name: 'archive.zip'}])
+            );
+          },
+        }
+      );
+      const toggle = () => {
+        query('toggle-test-build')!.click();
+        fixture.detectChanges();
+      };
+      toggle();
+      query('pinned-variant-btn')!.click();
+      fixture.detectChanges();
+      toggle();
+      expect(text('runnable-test-build-badge')).toBe('Selected: arm.zip');
+      toggle();
+      enterBuild('test-build-input', 'file-id');
+      toggle();
+      expect(text('runnable-test-build-badge')).toBe('Override: archive.zip');
+      dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
+      api.submit();
+      expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          testBuildOverrides: {'p-sts': {testBuild: 'file-id'}},
+        })
+      );
+    });
+
     it('refreshes immediately for both master checkbox transitions', async () => {
       await createDialog({
         assignment: makeAssignment(),
@@ -3506,7 +3587,201 @@ describe('RunAllDialogComponent', () => {
       ).toEqual(['15200215', '', '15200215']);
     });
 
-    it('promotes pinned REQUIRED presets, demotes required OPTIONAL presets, and submits only runnable presets', async () => {
+    const drivePicker: IPresetTestBuildResolution = {
+      ...makeRes('p-sts', true, 'PINNED_MULTI_ARCH'),
+      input: {
+        kind: 'drive_archive',
+        driveType: 'sts',
+        pinnedVariants: [
+          {arch: 'arm', testBuild: 'id-arm', testBuildName: 'arm.zip'},
+        ],
+      },
+    };
+    const androidPicker: IPresetTestBuildResolution = {
+      ...makeRes('p-cts', false, 'TEST_BRANCH', {branch: 'main'}),
+      input: {
+        kind: 'android_build',
+        defaultBranch: 'main',
+        branchLocked: false,
+        targets: ['test_suites_x86_64'],
+        branchLookupTargets: ['aosp_x86_64'],
+      },
+    };
+
+    async function createPickerDialog(): Promise<void> {
+      await createDialog(
+        {
+          assignment: makeAssignment({
+            presets: [
+              makePreset(),
+              makePreset({
+                presetId: 'p-sts',
+                displayName: 'STS',
+                testBuild: 'REQUIRED',
+              }),
+            ],
+          }),
+          availablePools: ['pool-main'],
+        },
+        {
+          configureSuggestions: s => {
+            s.resolvePresetTestBuilds.and.returnValue(
+              of([androidPicker, drivePicker])
+            );
+          },
+        }
+      );
+      dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
+    }
+
+    it('links each row toggle to its field and names inputs and reset buttons by preset', async () => {
+      await createPickerDialog();
+      query('pinned-variant-btn')!.click();
+      const toggle = query('toggle-test-build')!;
+      toggle.click();
+      fixture.detectChanges();
+      enterBuild('test-build-input', '12345');
+      const editor = document.getElementById(
+        toggle.getAttribute('aria-controls')!
+      )!;
+      expect(editor.querySelector('mat-label')?.textContent).toContain(
+        'Test build for CTS Core Suite'
+      );
+      expect(
+        editor
+          .querySelector('[data-testid="test-build-reset-btn"]')
+          ?.getAttribute('aria-label')
+      ).toContain('CTS Core Suite');
+      expect(
+        query('test-build-drive-field')?.querySelector('mat-label')?.textContent
+      ).toContain('Test build for STS');
+      expect(
+        el.querySelector('[aria-label="Clear Test build for STS"]')
+      ).not.toBeNull();
+    });
+
+    it('keeps selected Android and Drive overrides through refresh failures, edits and Retry', fakeAsync(() => {
+      void createPickerDialog();
+      tick();
+      query('pinned-variant-btn')!.click();
+      query('toggle-test-build')!.click();
+      fixture.detectChanges();
+      enterBuild('test-build-input', '12345');
+      query('toggle-test-build')!.click();
+      fixture.detectChanges();
+      suggestionsSpy.resolvePresetTestBuilds.and.returnValues(
+        throwError(() => new Error('refresh failed')),
+        throwError(() => new Error('another failure')),
+        of([androidPicker, drivePicker])
+      );
+      for (const build of ['15999999', '15999998']) {
+        enterBuild('run-all-os-build-input', build);
+        tick(TEST_BUILD_DEBOUNCE_MS);
+        fixture.detectChanges();
+        expect(api.chosenPresets().map(p => p.presetId)).toEqual([
+          'p-cts',
+          'p-sts',
+        ]);
+        expect(query('run-all-resolve-error')).not.toBeNull();
+        expect(
+          Array.from(
+            el.querySelectorAll('[data-testid="runnable-test-build-badge"]'),
+            badge => badge.textContent?.trim()
+          )
+        ).toEqual(['Override: 12345', 'Selected: arm.zip']);
+        expect(api.canSubmit()).toBeFalse();
+        api.submit();
+        expect(dashboardSpy.launchAssignmentPresets).not.toHaveBeenCalled();
+      }
+      toggleRow(1);
+      toggleRow(1);
+      query('retry-run-all-resolve-btn')!.click();
+      fixture.detectChanges();
+      expect(api.canSubmit()).toBeTrue();
+      api.submit();
+      expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          osBuild: '15999998',
+          presetIds: ['p-cts', 'p-sts'],
+          testBuildOverrides: {
+            'p-cts': {testBuild: '12345'},
+            'p-sts': {testBuild: 'id-arm'},
+          },
+        })
+      );
+    }));
+
+    it('announces cleared choices when Retry returns a different picker', fakeAsync(() => {
+      void createPickerDialog();
+      tick();
+      query('pinned-variant-btn')!.click();
+      fixture.detectChanges();
+      suggestionsSpy.resolvePresetTestBuilds.and.returnValues(
+        throwError(() => new Error('unavailable')),
+        of([androidPicker, {...androidPicker, presetId: 'p-sts'}])
+      );
+      enterBuild('run-all-os-build-input', '15999999');
+      tick(TEST_BUILD_DEBOUNCE_MS);
+      fixture.detectChanges();
+      query('retry-run-all-resolve-btn')!.click();
+      fixture.detectChanges();
+      expect(text('cleared-override')).toContain('STS');
+      api.submit();
+      expect(
+        dashboardSpy.launchAssignmentPresets.calls.mostRecent().args[0]
+          .testBuildOverrides
+      ).toBeUndefined();
+    }));
+
+    it('requires a Drive selection and submits it with a collapsed Android override without resolving per row', async () => {
+      await createPickerDialog();
+      expect(text('required-test-build')).toBe('Required');
+      expect(submitBtn()?.disabled).toBeTrue();
+      expect(query('test-build-android-field')).toBeNull();
+      enterBuild('test-build-input', '   ');
+      expect(api.canSubmit()).toBeFalse();
+      query('pinned-variant-btn')!.click();
+      fixture.detectChanges();
+      expect(query('required-test-build')).toBeNull();
+      expect(api.canSubmit()).toBeTrue();
+      query('toggle-test-build')!.click();
+      fixture.detectChanges();
+      expect(query('toggle-branch-picker-btn')).not.toBeNull();
+      enterBuild('test-build-input', ' 12345 ');
+      query('toggle-test-build')!.click();
+      fixture.detectChanges();
+      expect(text('runnable-test-build-badge')).toBe('Override: 12345');
+      expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(1);
+
+      api.submit();
+      expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          testBuildOverrides: {
+            'p-cts': {testBuild: '12345'},
+            'p-sts': {testBuild: 'id-arm'},
+          },
+        })
+      );
+    });
+
+    it('ignores invalid unchosen fields and never submits their retained values', async () => {
+      await createPickerDialog();
+      toggleRow(1);
+      expect(api.canSubmit()).toBeTrue();
+      expect(query('test-build-drive-field')).toBeNull();
+      toggleRow(1);
+      expect(api.canSubmit()).toBeFalse();
+      query('pinned-variant-btn')!.click();
+      fixture.detectChanges();
+      toggleRow(1);
+      api.submit();
+      const [params] =
+        dashboardSpy.launchAssignmentPresets.calls.mostRecent().args;
+      expect(params.presetIds).toEqual(['p-cts']);
+      expect(params.testBuildOverrides).toBeUndefined();
+    });
+
+    it('promotes pinned REQUIRED presets, demotes required OPTIONAL presets, shows badges, and submits only runnable presets', async () => {
       const cts = makePreset({
         presetId: 'p-cts',
         displayName: 'CTS',
@@ -3559,6 +3834,14 @@ describe('RunAllDialogComponent', () => {
           .individualSkippedPresets()
           .map(item => [item.preset.presetId, item.reason])
       ).toEqual([['p-sts', 'Choose an architecture-specific test build']]);
+      const badges = Array.from(
+        el.querySelectorAll('[data-testid="runnable-test-build-badge"]')
+      ).map(node => node.textContent?.trim());
+      expect(badges).toEqual([
+        'Matches OS build',
+        'Pinned: android-gts-12.zip',
+      ]);
+
       dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
       api.submit();
       expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(

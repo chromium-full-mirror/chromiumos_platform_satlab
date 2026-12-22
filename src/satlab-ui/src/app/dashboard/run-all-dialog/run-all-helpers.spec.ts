@@ -721,6 +721,7 @@ describe('run-all-helpers', () => {
       osBuild: '15200215',
       presets: [
         makePreset({presetId: 'p-pinned', testBuild: 'REQUIRED'}),
+        makePreset({presetId: 'p-inline', testBuild: 'REQUIRED'}),
         makePreset({presetId: 'p-locked', testBuild: 'REQUIRED'}),
         makePreset({presetId: 'p-unpinned-gts', testBuild: 'OPTIONAL'}),
         makePreset({presetId: 'p-sts', testBuild: 'OPTIONAL'}),
@@ -751,6 +752,13 @@ describe('run-all-helpers', () => {
     const map = new Map<string, IPresetTestBuildResolution>([
       ['p-pinned', res('p-pinned', false, 'PINNED')],
       [
+        'p-inline',
+        {
+          ...res('p-inline', true),
+          input: {kind: 'drive_archive', driveType: 'gts', pinnedVariants: []},
+        },
+      ],
+      [
         'p-locked',
         {
           ...res('p-locked', true),
@@ -764,7 +772,10 @@ describe('run-all-helpers', () => {
     ]);
 
     const classified = classifyAssignmentPresets(assignment, new Map(), map);
-    expect(classified.runnable.map(p => p.presetId)).toEqual(['p-pinned']);
+    expect(classified.runnable.map(p => p.presetId)).toEqual([
+      'p-pinned',
+      'p-inline',
+    ]);
     expect(
       classified.individualSkipped.map(item => [
         item.preset.presetId,

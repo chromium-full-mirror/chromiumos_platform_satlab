@@ -106,6 +106,13 @@ export interface IClassifiedPresets {
   readonly unsupported: readonly ISkippedPresetItem[];
 }
 
+/** Whether Run All can collect this preset's test build inline. */
+export function hasTestBuildPicker(
+  resolution: IPresetTestBuildResolution | undefined
+): boolean {
+  return Boolean(resolution?.allowOverride && resolution.input);
+}
+
 /**
  * Sorts a checklist's presets into runnable, individual and unsupported.
  *
@@ -136,7 +143,7 @@ export function classifyAssignmentPresets(
     }
     const resolution = resolutionsById?.get(preset.presetId);
     const needsIndividualInput = resolution
-      ? resolution.required
+      ? resolution.required && !hasTestBuildPicker(resolution)
       : !isBulkLaunchable(preset);
     if (needsIndividualInput) {
       individualSkipped.push({

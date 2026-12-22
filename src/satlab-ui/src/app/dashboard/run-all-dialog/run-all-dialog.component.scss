@@ -123,3 +123,26 @@ $font-family: Roboto, 'Helvetica Neue', sans-serif;
   background: rgba(165, 14, 14, 0.08);
   overflow-wrap: anywhere;
 }
+
+.inline-test-build {
+  display: block;
+  min-width: 0;
+  margin-block: 6px 12px;
+  margin-inline-start: 30px;
+  overflow-wrap: anywhere;
+}
+
+.test-build-badge.required-badge {
+  color: #874d00;
+  background: #fef7e0;
+}
+
+.test-build-badge {
+  color: #3c4043;
+  background: #e8eaed;
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 16px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

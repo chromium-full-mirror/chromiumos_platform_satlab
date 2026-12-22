@@ -8,6 +8,7 @@ import {
   areTestBuildFieldStatesEqual,
   filterDriveFiles,
   formatDrivePlaceholder,
+  formatResolvedTestBuildBadge,
   formatResolvedTestBuildHint,
   formatTestBuildOverrideLabel,
   getPinnedVariantLabel,
@@ -407,6 +408,46 @@ describe('test-build-helpers', () => {
       )
     ).toEqual(['id-7']);
     expect(filterDriveFiles({files, inputValue: 'gts', limit: 0})).toEqual([]);
+  });
+
+  it('formats compact resolved test build badges', () => {
+    expect(formatResolvedTestBuildBadge(null)).toBe('');
+    expect(formatResolvedTestBuildBadge(undefined)).toBe('');
+    expect(
+      formatResolvedTestBuildBadge(
+        makeResolution({
+          defaultBuild: makeDefault({source: 'PINNED', buildId: '15300001'}),
+        })
+      )
+    ).toBe('Pinned: 15300001');
+    expect(
+      formatResolvedTestBuildBadge(
+        makeResolution({
+          defaultBuild: makeDefault({
+            source: 'PINNED_MULTI_ARCH',
+            displayName: 'android-sts-{arch}.zip',
+          }),
+        })
+      )
+    ).toBe('Pinned: android-sts-{arch}.zip');
+    expect(
+      formatResolvedTestBuildBadge(
+        makeResolution({
+          defaultBuild: makeDefault({
+            source: 'TEST_BRANCH',
+            branch: 'git_main',
+          }),
+        })
+      )
+    ).toBe('Branch: git_main');
+    expect(
+      formatResolvedTestBuildBadge(
+        makeResolution({
+          defaultBuild: makeDefault({source: 'OS_BUILD', buildId: '15200215'}),
+        })
+      )
+    ).toBe('Matches OS build');
+    expect(formatResolvedTestBuildBadge(makeResolution())).toBe('');
   });
 
   it('compares ITestBuildFieldState snapshots', () => {

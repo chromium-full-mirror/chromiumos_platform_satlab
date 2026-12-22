@@ -46,6 +46,7 @@ import {
   ILaunchAssignmentPresetsResult,
   IPresetTestBuildResolution,
   IPresetView,
+  ITestBuildOverride,
   trimText,
 } from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
@@ -64,13 +65,20 @@ import {
 } from '../dialog-helpers';
 import {TechnicalDetailsComponent} from '../technical-details/technical-details.component';
 import {buildRunAllDetails} from '../technical-details/technical-details-helpers';
-import {TEST_BUILD_DEBOUNCE_MS} from '../test-build-field/test-build-helpers';
+import {TestBuildFieldComponent} from '../test-build-field/test-build-field.component';
+import {
+  formatResolvedTestBuildBadge,
+  isTestBuildOverridden,
+  ITestBuildFieldState,
+  TEST_BUILD_DEBOUNCE_MS,
+} from '../test-build-field/test-build-helpers';
 import {
   classifyAssignmentPresets,
   countExcludedPresets,
   EXCLUDED_COUNT_LABELS,
   formatExcludedSummary,
   formatFailureParts,
+  hasTestBuildPicker,
   IClassifiedPresets,
   IExcludedCounts,
   IFailureDisplayParts,
@@ -104,6 +112,7 @@ export interface IRunAllDialogData
     MatSelectModule,
     RouterModule,
     TechnicalDetailsComponent,
+    TestBuildFieldComponent,
   ],
   templateUrl: './run-all-dialog.component.html',
   styleUrls: ['./run-all-dialog.component.scss'],
@@ -126,6 +135,13 @@ export class RunAllDialogComponent implements OnDestroy {
   private readonly initialPreselectedIds: ReadonlySet<string>;
   private readonly excludedFromAutoSelection = new Set<string>();
   private readonly selectionModeLatched = signal(false);
+  protected readonly clearedOverrides = signal<readonly string[]>([]);
+  protected readonly expandedTestBuildIds = signal<ReadonlySet<string>>(
+    new Set()
+  );
+  protected readonly testBuildStatesById = signal<
+    ReadonlyMap<string, ITestBuildFieldState>
+  >(new Map());
   private readonly resolveRequests$ = new Subject<{
     readonly osBuild: string;
     readonly immediate: boolean;
@@ -330,7 +346,13 @@ export class RunAllDialogComponent implements OnDestroy {
     if (this.requiresSupplementalConfirm() && !this.confirmSupplemental()) {
       return false;
     }
-    return true;
+    return this.chosenPresets().every(({presetId}) => {
+      const state = this.testBuildStatesById().get(presetId);
+      const required = this.resolutionsById().get(presetId)?.required;
+      return (
+        (!required || !!trimText(state?.value)) && (state?.isValid ?? true)
+      );
+    });
   });
 
   constructor(@Inject(MAT_DIALOG_DATA) data: IRunAllDialogData) {
@@ -448,6 +470,61 @@ export class RunAllDialogComponent implements OnDestroy {
     this.requestTestBuildResolution(true);
   }
 
+  protected testBuildPicker(
+    presetId: string
+  ): IPresetTestBuildResolution | undefined {
+    const res = this.resolutionsById().get(presetId);
+    return this.chosenPresetIds().has(presetId) && hasTestBuildPicker(res)
+      ? res
+      : undefined;
+  }
+
+  protected toggleTestBuild(presetId: string): void {
+    const next = new Set(this.expandedTestBuildIds());
+    if (!next.delete(presetId)) {
+      next.add(presetId);
+    }
+    this.expandedTestBuildIds.set(next);
+  }
+
+  protected onTestBuildState(
+    presetId: string,
+    state: ITestBuildFieldState
+  ): void {
+    if (state.value && this.clearedOverrides().includes(presetId)) {
+      this.clearedOverrides.update(ids => ids.filter(id => id !== presetId));
+    }
+    this.testBuildStatesById.update(prev => new Map(prev).set(presetId, state));
+  }
+
+  protected testBuildBadge(presetId: string): string {
+    const res = this.testBuildPicker(presetId);
+    const state = this.testBuildStatesById().get(presetId);
+    const value = trimText(state?.value);
+    if (res && value) {
+      const label = trimText(state?.displayName) || value;
+      return isTestBuildOverridden(value, res, false)
+        ? `Override: ${label}`
+        : `Selected: ${label}`;
+    }
+    return this.refreshingDefaults()
+      ? ''
+      : formatResolvedTestBuildBadge(this.resolutionsById().get(presetId));
+  }
+
+  private chosenTestBuildOverrides(
+    presetIds: readonly string[]
+  ): Record<string, ITestBuildOverride> {
+    const overrides = new Map<string, ITestBuildOverride>();
+    for (const id of presetIds) {
+      const value = trimText(this.testBuildStatesById().get(id)?.value);
+      if (value && this.testBuildPicker(id)) {
+        overrides.set(id, {testBuild: value});
+      }
+    }
+    return Object.fromEntries(overrides);
+  }
+
   protected onOsBuildChange(next: string): void {
     this.osBuild.set(next);
     this.requestTestBuildResolution(false);
@@ -490,6 +567,7 @@ export class RunAllDialogComponent implements OnDestroy {
     // Always name the presets the user confirmed, even when every box is
     // checked, so a newer server-side checklist cannot launch a different set.
     const presetIds = this.chosenPresets().map(preset => preset.presetId);
+    const testBuildOverrides = this.chosenTestBuildOverrides(presetIds);
     this.launchedAttemptCount.set(presetIds.length);
 
     this.dashboardService
@@ -501,6 +579,7 @@ export class RunAllDialogComponent implements OnDestroy {
         confirmSupplemental:
           this.requiresSupplementalConfirm() && this.confirmSupplemental(),
         presetIds,
+        ...(Object.keys(testBuildOverrides).length ? {testBuildOverrides} : {}),
       })
       .pipe(
         finalize(() => {
@@ -628,6 +707,7 @@ export class RunAllDialogComponent implements OnDestroy {
         }
       }
     }
+    this.reconcileTestBuildStates();
     const promoted = this.runnablePresets().filter(
       preset =>
         !prevRunnableIds.has(preset.presetId) &&
@@ -644,6 +724,32 @@ export class RunAllDialogComponent implements OnDestroy {
       this.selectionModeLatched.set(true);
     }
     this.requestTestBuildResolution(true);
+  }
+
+  /** A changed or hidden picker must not keep stale validation or IDs. */
+  private reconcileTestBuildStates(): void {
+    const retained = new Map<string, ITestBuildFieldState>();
+    for (const [id, state] of this.testBuildStatesById()) {
+      const res = this.resolutionsById().get(id);
+      if (!state.value) {
+        continue;
+      }
+      const previous = state.resolution?.input;
+      const current = res?.input;
+      if (
+        hasTestBuildPicker(res) &&
+        current &&
+        current.kind === previous?.kind &&
+        (current.kind !== 'drive_archive' ||
+          (previous.kind === 'drive_archive' &&
+            current.driveType === previous.driveType))
+      ) {
+        retained.set(id, state);
+      } else {
+        this.clearedOverrides.update(ids => [...ids, id]);
+      }
+    }
+    this.testBuildStatesById.set(retained);
   }
 
   private setDisableClose(disabled: boolean): void {

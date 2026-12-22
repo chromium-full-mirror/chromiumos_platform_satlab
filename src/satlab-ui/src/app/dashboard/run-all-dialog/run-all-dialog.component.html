@@ -148,32 +148,76 @@
           data-testid="runnable-list"
         >
           <li
-            *ngFor="let preset of runnablePresets()"
-            class="flex items-center gap-2 text-[13px]"
-            [ngClass]="{'min-h-[36px]': isChoosable()}"
+            *ngFor="let preset of runnablePresets(); let i = index"
+            class="min-w-0 text-[13px]"
             data-testid="runnable-item"
           >
-            <mat-checkbox
-              *ngIf="isChoosable(); else runnableIconTpl"
-              class="list-checkbox min-w-0 max-w-full"
-              color="primary"
-              [checked]="isChosen(preset)"
-              [disabled]="isSubmitting()"
-              (change)="toggleChosen(preset)"
-              data-testid="runnable-preset-checkbox"
+            <div
+              class="flex min-w-0 flex-wrap items-center gap-x-2"
+              [ngClass]="{'min-h-[36px]': isChoosable()}"
             >
-              <ng-container
-                *ngTemplateOutlet="runnableLabelTpl; context: {$implicit: preset}"
-              ></ng-container>
-            </mat-checkbox>
-            <ng-template #runnableIconTpl>
-              <mat-icon class="icon-16 muted-icon shrink-0"
-                >play_circle_outline</mat-icon
+              <mat-checkbox
+                *ngIf="isChoosable(); else runnableIconTpl"
+                class="list-checkbox min-w-0 max-w-full"
+                color="primary"
+                [checked]="isChosen(preset)"
+                [disabled]="isSubmitting()"
+                (change)="toggleChosen(preset)"
+                data-testid="runnable-preset-checkbox"
               >
-              <ng-container
-                *ngTemplateOutlet="runnableLabelTpl; context: {$implicit: preset}"
-              ></ng-container>
-            </ng-template>
+                <ng-container
+                  *ngTemplateOutlet="runnableLabelTpl; context: {$implicit: preset}"
+                ></ng-container>
+              </mat-checkbox>
+              <ng-template #runnableIconTpl>
+                <mat-icon class="icon-16 muted-icon shrink-0"
+                  >play_circle_outline</mat-icon
+                >
+                <ng-container
+                  *ngTemplateOutlet="runnableLabelTpl; context: {$implicit: preset}"
+                ></ng-container>
+              </ng-template>
+              <ng-container *ngIf="testBuildPicker(preset.presetId) as res">
+                <span
+                  *ngIf="res.required && !testBuildStatesById().get(preset.presetId)?.value"
+                  class="test-build-badge required-badge text-[11px]"
+                  data-testid="required-test-build"
+                  >Required</span
+                >
+                <button
+                  *ngIf="!res.required"
+                  type="button"
+                  class="link-btn cursor-pointer text-xs font-medium"
+                  [attr.aria-label]="
+                    (expandedTestBuildIds().has(preset.presetId) ? 'Hide' : 'Change') +
+                    ' test build for ' + preset.displayName
+                  "
+                  [attr.aria-expanded]="expandedTestBuildIds().has(preset.presetId)"
+                  [attr.aria-controls]="'test-build-row-' + i"
+                  [disabled]="isSubmitting() || refreshingDefaults()"
+                  (click)="toggleTestBuild(preset.presetId)"
+                  data-testid="toggle-test-build"
+                >
+                  {{ expandedTestBuildIds().has(preset.presetId) ? 'Hide' : 'Change' }}
+                </button>
+              </ng-container>
+            </div>
+            <div *ngIf="testBuildPicker(preset.presetId) as res" [id]="'test-build-row-' + i">
+              <app-test-build-field
+                *ngIf="res.required || expandedTestBuildIds().has(preset.presetId)"
+                class="inline-test-build dialog-form"
+                [attr.inert]="isSubmitting() || refreshingDefaults() ? '' : null"
+                [label]="'Test build for ' + preset.displayName"
+                [assignmentId]="assignment.assignmentId"
+                [presetId]="preset.presetId"
+                [board]="assignment.board"
+                [model]="assignment.model"
+                [preResolved]="res"
+                [value]="testBuildStatesById().get(preset.presetId)?.value || ''"
+                (stateChange)="onTestBuildState(preset.presetId, $event)"
+                (retryBatch)="retryResolveTestBuilds()"
+              />
+            </div>
           </li>
         </ul>
         <ng-template #runnableLabelTpl let-preset>
@@ -184,6 +228,13 @@
             <span class="result-title min-w-0 font-medium">{{
               preset.displayName
             }}</span>
+            <span
+              *ngIf="testBuildBadge(preset.presetId) as badge"
+              class="test-build-badge text-[11px] font-normal"
+              [title]="badge"
+              data-testid="runnable-test-build-badge"
+              >{{ badge }}</span
+            >
           </span>
         </ng-template>
         <div
@@ -216,6 +267,15 @@
           >
             Retry
           </button>
+        </div>
+        <div
+          *ngFor="let id of clearedOverrides()"
+          class="warning-box mt-2 text-xs"
+          role="status"
+          data-testid="cleared-override"
+        >
+          Test build cleared for {{ presetDisplayName(id) }}.
+          The previous input is no longer available.
         </div>
         <div
           *ngIf="removedNames() as names"
