@@ -1,11 +1,19 @@
 import {Component, signal} from '@angular/core';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {
+  ComponentFixture,
+  fakeAsync,
+  TestBed,
+  tick,
+} from '@angular/core/testing';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
-import {NEVER, of, throwError} from 'rxjs';
+import {NEVER, of, Subject, throwError} from 'rxjs';
 import {IPresetTestBuildResolution} from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {TestBuildFieldComponent} from './test-build-field.component';
-import {ITestBuildFieldState} from './test-build-helpers';
+import {
+  ITestBuildFieldState,
+  TEST_BUILD_DEBOUNCE_MS,
+} from './test-build-helpers';
 
 @Component({
   standalone: true,
@@ -15,6 +23,8 @@ import {ITestBuildFieldState} from './test-build-helpers';
       [assignmentId]="assignmentId()"
       [presetId]="presetId()"
       [osBuild]="osBuild()"
+      [board]="board()"
+      [model]="model()"
       [value]="value()"
       [allowManualFallback]="allowManualFallback()"
       [fallbackRequired]="fallbackRequired()"
@@ -36,6 +46,8 @@ class TestHostComponent {
   readonly assignmentId = signal('a-1');
   readonly presetId = signal('p-cts');
   readonly osBuild = signal('15200215');
+  readonly board = signal('brya');
+  readonly model = signal('vell');
   readonly value = signal('');
   readonly allowManualFallback = signal(true);
   readonly fallbackRequired = signal(false);
@@ -143,6 +155,137 @@ describe('TestBuildFieldComponent', () => {
     fixture.detectChanges();
     return input;
   }
+
+  it('renders android_build mode with server-driven branch, unlocked switcher, hint, and override/Reset', () => {
+    const {fixture, host, el} = setup(s => {
+      s.resolvePresetTestBuilds.and.returnValue(of([androidResolution()]));
+      s.listBuilds.and.returnValue(of(['15300001', '15300002']));
+    });
+
+    expect(query(el, 'test-build-android-field')).not.toBeNull();
+    expect(query(el, 'test-build-drive-field')).toBeNull();
+    expect(query(el, 'test-build-hint')?.textContent).toContain(
+      'Default: pinned 15300001 (on git_main-cts, for brya).'
+    );
+    expect(spy.listBuilds).toHaveBeenCalledWith('brya', 'git_main-cts', [
+      'test_suites_x86_64',
+    ]);
+    // Unlocked defaultBranch keeps "Change branch" visible.
+    expect(query(el, 'toggle-branch-picker-btn')?.textContent?.trim()).toBe(
+      'Change branch'
+    );
+    expect(host.latestState()).toEqual(
+      jasmine.objectContaining({value: '', required: false, isValid: true})
+    );
+
+    // Entering an override shows overrideLabel + Reset, and Reset emits ''.
+    typeInto(fixture, el, '15300002');
+    expect(query(el, 'test-build-override-cue')?.textContent).toContain(
+      'Overrides pinned 15300001'
+    );
+    expect(host.value()).toBe('15300002');
+
+    query<HTMLButtonElement>(el, 'test-build-reset-btn')!.click();
+    fixture.detectChanges();
+    expect(host.value()).toBe('');
+    expect(query(el, 'test-build-override-cue')).toBeNull();
+  });
+
+  it('locks branch switching in android_build mode when branchLocked is true', () => {
+    const {el} = setup(s => {
+      s.resolvePresetTestBuilds.and.returnValue(
+        of([
+          androidResolution({
+            defaultBuild: {
+              source: 'TEST_BRANCH',
+              buildId: '',
+              displayName: '',
+              device: '',
+              branch: 'git_main-locked',
+            },
+            input: {
+              kind: 'android_build',
+              targets: ['test_suites_x86_64'],
+              branchLookupTargets: ['aosp_x86_64'],
+              defaultBranch: 'git_main-locked',
+              branchLocked: true,
+            },
+          }),
+        ])
+      );
+      s.listBuilds.and.returnValue(of(['15400001']));
+    });
+
+    expect(query(el, 'toggle-branch-picker-btn')).toBeNull();
+    expect(query(el, 'test-build-hint')?.textContent).toContain(
+      'Default: latest build on git_main-locked.'
+    );
+  });
+
+  it('preserves user input across loading and debounced osBuild re-resolution without blocking', fakeAsync(() => {
+    const pending$ = new Subject<IPresetTestBuildResolution[]>();
+    spy = jasmine.createSpyObj<PresetBuildSuggestionsService>(
+      'PresetBuildSuggestionsService',
+      [
+        'getAndroidBuildBranch',
+        'listBranches',
+        'listBuilds',
+        'resolvePresetTestBuilds',
+        'listDrive',
+      ]
+    );
+    spy.getAndroidBuildBranch.and.returnValue(of(''));
+    spy.listBranches.and.returnValue(of([]));
+    spy.listBuilds.and.returnValue(of([]));
+    spy.listDrive.and.returnValue(of([]));
+    spy.resolvePresetTestBuilds.and.returnValues(
+      pending$,
+      of([
+        androidResolution({
+          defaultBuild: {
+            source: 'PINNED',
+            buildId: '15999999',
+            displayName: '',
+            device: 'brya',
+            branch: 'git_main-cts',
+          },
+        }),
+      ])
+    );
+
+    TestBed.configureTestingModule({
+      imports: [TestHostComponent, NoopAnimationsModule],
+      providers: [{provide: PresetBuildSuggestionsService, useValue: spy}],
+    });
+    const fixture = TestBed.createComponent(TestHostComponent);
+    const host = fixture.componentInstance;
+    const el = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    // While loading, manual input is immediately editable.
+    expect(query(el, 'test-build-loading-spinner')).not.toBeNull();
+    typeInto(fixture, el, '15555555');
+    expect(host.value()).toBe('15555555');
+
+    // Resolution arrives: switches to android_build without overwriting user input.
+    pending$.next([androidResolution()]);
+    pending$.complete();
+    fixture.detectChanges();
+    expect(query(el, 'test-build-android-field')).not.toBeNull();
+    expect(query<HTMLInputElement>(el, 'test-build-input')!.value).toBe(
+      '15555555'
+    );
+
+    // Changing osBuild re-resolves after 300ms and still preserves user input.
+    host.osBuild.set('15999000');
+    fixture.detectChanges();
+    tick(TEST_BUILD_DEBOUNCE_MS);
+    fixture.detectChanges();
+    expect(host.value()).toBe('15555555');
+    expect(query(el, 'test-build-override-cue')?.textContent).toContain(
+      'Overrides pinned 15999999'
+    );
+  }));
 
   it('shows warnings and resolve errors with inline Retry and respects fallbackRequired', () => {
     const {fixture, host, el} = setup(

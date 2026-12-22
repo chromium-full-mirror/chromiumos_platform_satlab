@@ -1,4 +1,34 @@
 <div class="test-build-field flex min-w-0 flex-col gap-1.5">
+  <app-build-autocomplete-field
+    #androidField
+    *ngIf="androidInput() as android; else nonAndroidTpl"
+    [label]="label"
+    inputName="testBuild"
+    placeholder="Select or enter an Android build ID"
+    [value]="valueSig()"
+    (valueChange)="onAndroidValueChange($event)"
+    [required]="isRequired()"
+    [cycleBuild]="defaultBuildId()"
+    cycleTag="(Default)"
+    [overridden]="isOverridden()"
+    [overrideLabel]="overrideLabel()"
+    (resetToCycle)="onReset()"
+    [defaultHint]="defaultHint()"
+    [board]="board"
+    [model]="model"
+    [targets]="android.targets"
+    [branchLookupTargets]="android.branchLookupTargets"
+    [fixedBranch]="android.branchLocked ? android.defaultBranch : ''"
+    [defaultBranch]="android.branchLocked ? '' : android.defaultBranch"
+    [allowBranchSwitch]="!android.branchLocked"
+    [autoOpenBranchPicker]="isRequired()"
+    inputTestId="test-build-input"
+    hintTestId="test-build-hint"
+    overrideCueTestId="test-build-override-cue"
+    resetBtnTestId="test-build-reset-btn"
+    data-testid="test-build-android-field"
+  />
+
   <ng-template #overrideHintBodyTpl>
     <mat-icon class="field-icon override-icon shrink-0" aria-hidden="true"
       >warning_amber</mat-icon
@@ -15,59 +45,61 @@
     </button>
   </ng-template>
 
-  <div
-    *ngIf="isReadOnly(); else manualFieldTpl"
-    class="readonly-note flex items-start gap-2 rounded-lg text-xs"
-    data-testid="test-build-readonly"
-  >
-    <mat-icon class="field-icon shrink-0" aria-hidden="true">info</mat-icon>
-    <span class="min-w-0">{{ defaultHint() }}</span>
-  </div>
-
-  <ng-template #manualFieldTpl>
-    <mat-form-field
-      *ngIf="allowManualFallback || resolution()?.allowOverride"
-      appearance="outline"
-      subscriptSizing="dynamic"
-      class="w-full"
-      data-testid="test-build-manual-field"
+  <ng-template #nonAndroidTpl>
+    <div
+      *ngIf="isReadOnly(); else manualFieldTpl"
+      class="readonly-note flex items-start gap-2 rounded-lg text-xs"
+      data-testid="test-build-readonly"
     >
-      <mat-label>{{ label }}</mat-label>
-      <input
-        #manualInput
-        matInput
-        autocomplete="off"
-        name="testBuild"
-        [value]="valueSig()"
-        (input)="onManualInput($event)"
-        [required]="isRequired()"
-        placeholder="Android build ID or Google Drive file ID"
-        data-testid="test-build-input"
-      />
-      <mat-spinner
-        *ngIf="ctrlState().loading"
-        matSuffix
-        diameter="16"
-        class="field-spinner mr-2"
-        aria-label="Resolving default test build"
-        data-testid="test-build-loading-spinner"
-      ></mat-spinner>
+      <mat-icon class="field-icon shrink-0" aria-hidden="true">info</mat-icon>
+      <span class="min-w-0">{{ defaultHint() }}</span>
+    </div>
 
-      <mat-hint
-        *ngIf="isOverridden(); else manualDefaultHintTpl"
-        class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
-        data-testid="test-build-override-cue"
+    <ng-template #manualFieldTpl>
+      <mat-form-field
+        *ngIf="allowManualFallback || resolution()?.allowOverride"
+        appearance="outline"
+        subscriptSizing="dynamic"
+        class="w-full"
+        data-testid="test-build-manual-field"
       >
-        <ng-container
-          [ngTemplateOutlet]="overrideHintBodyTpl"
-        ></ng-container>
-      </mat-hint>
-      <ng-template #manualDefaultHintTpl>
-        <mat-hint data-testid="test-build-hint">{{
-          defaultHint()
-        }}</mat-hint>
-      </ng-template>
-    </mat-form-field>
+        <mat-label>{{ label }}</mat-label>
+        <input
+          #manualInput
+          matInput
+          autocomplete="off"
+          name="testBuild"
+          [value]="valueSig()"
+          (input)="onManualInput($event)"
+          [required]="isRequired()"
+          placeholder="Android build ID or Google Drive file ID"
+          data-testid="test-build-input"
+        />
+        <mat-spinner
+          *ngIf="ctrlState().loading"
+          matSuffix
+          diameter="16"
+          class="field-spinner mr-2"
+          aria-label="Resolving default test build"
+          data-testid="test-build-loading-spinner"
+        ></mat-spinner>
+
+        <mat-hint
+          *ngIf="isOverridden(); else manualDefaultHintTpl"
+          class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
+          data-testid="test-build-override-cue"
+        >
+          <ng-container
+            [ngTemplateOutlet]="overrideHintBodyTpl"
+          ></ng-container>
+        </mat-hint>
+        <ng-template #manualDefaultHintTpl>
+          <mat-hint data-testid="test-build-hint">{{
+            defaultHint()
+          }}</mat-hint>
+        </ng-template>
+      </mat-form-field>
+    </ng-template>
   </ng-template>
 
   <button

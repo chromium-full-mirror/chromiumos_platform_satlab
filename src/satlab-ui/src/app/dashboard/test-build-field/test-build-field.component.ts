@@ -18,8 +18,13 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatIconModule} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
-import {IPresetTestBuildResolution, trimText} from '../../models/presets';
+import {
+  IAndroidBuildInput,
+  IPresetTestBuildResolution,
+  trimText,
+} from '../../models/presets';
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
+import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
 import {TestBuildController} from './test-build-controller';
 import {
   areTestBuildFieldStatesEqual,
@@ -34,6 +39,7 @@ import {
   standalone: true,
   imports: [
     CommonModule,
+    BuildAutocompleteFieldComponent,
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
@@ -44,6 +50,8 @@ import {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TestBuildFieldComponent implements OnChanges {
+  @ViewChild('androidField')
+  private androidField?: BuildAutocompleteFieldComponent;
   @ViewChild('manualInput')
   private manualInputEl?: ElementRef<HTMLInputElement>;
 
@@ -55,6 +63,8 @@ export class TestBuildFieldComponent implements OnChanges {
   @Input({required: true}) assignmentId = '';
   @Input({required: true}) presetId = '';
   @Input() osBuild = '';
+  @Input() board = '';
+  @Input() model = '';
   @Input() value = '';
   /** Requirement state used before resolution finishes or if resolution fails. */
   @Input() fallbackRequired = false;
@@ -73,6 +83,10 @@ export class TestBuildFieldComponent implements OnChanges {
   private lastEmittedState: ITestBuildFieldState | null = null;
 
   protected readonly resolution = computed(() => this.ctrlState().resolution);
+  protected readonly androidInput = computed<IAndroidBuildInput | null>(() => {
+    const input = this.resolution()?.input;
+    return input?.kind === 'android_build' ? input : null;
+  });
   protected readonly isReadOnly = computed(() => {
     const res = this.resolution();
     return res !== null && res.input === null && !res.allowOverride;
@@ -89,6 +103,9 @@ export class TestBuildFieldComponent implements OnChanges {
       this.resolution(),
       this.fallbackRequiredSig()
     )
+  );
+  protected readonly defaultBuildId = computed(() =>
+    trimText(this.resolution()?.defaultBuild.buildId)
   );
   protected readonly defaultHint = computed(() =>
     formatResolvedTestBuildHint(this.resolution(), this.fallbackRequiredSig())
@@ -145,7 +162,15 @@ export class TestBuildFieldComponent implements OnChanges {
 
   /** Focuses the active input without leaving autocomplete suggestions open. */
   focusInputQuietly(): void {
+    if (this.androidField) {
+      this.androidField.focusInputQuietly();
+      return;
+    }
     this.manualInputEl?.nativeElement.focus();
+  }
+
+  protected onAndroidValueChange(next: string): void {
+    this.emitUserValue(next);
   }
 
   protected onManualInput(event: Event): void {
