@@ -135,7 +135,9 @@ service SatlabRpcService {
   // - INVALID_ARGUMENT: nil request or invalid request parameter (missing,
   //   unexpected, or malformed dut_hostname, missing or invalid pool, missing
   //   or invalid os_build (an Android build ID), missing, unexpected or invalid
-  //   test_build, unexpected or invalid firmware_version, unknown DUT, DUT
+  //   test_build (including a source that is not offered), missing,
+  //   unexpected or invalid test_target, unexpected or mismatched
+  //   test_source, unexpected or invalid firmware_version, unknown DUT, DUT
   //   device mismatch, or invalid run flags).
   // - NOT_FOUND: assignment_id or preset_id not found.
   // - FAILED_PRECONDITION: preset not launchable, violates flag policy, the
@@ -1237,9 +1239,12 @@ message ListAndroidBranchesResponse {
   repeated string branches = 1;
 }
 
-// NEXT_TAG = 2
+// NEXT_TAG = 3
 message ListAndroidTargetsRequest {
   string branch = 1;
+  // When true, return only targets that hold test suites (usable as a test
+  // target). False (default) returns every target on the branch.
+  bool test_suites_only = 2;
 }
 
 // NEXT_TAG = 2
@@ -2120,7 +2125,18 @@ message PresetView {
   string firmware_version = 16;
 }
 
-// NEXT_TAG = 9
+// Source of an explicit test build.
+// NEXT_TAG = 3
+enum TestSource {
+  // Infer the source from the test build ID.
+  TEST_SOURCE_UNSPECIFIED = 0;
+  // Android Build build ID.
+  TEST_SOURCE_ANDROID_BUILD = 1;
+  // Google Drive archive file ID.
+  TEST_SOURCE_DRIVE_ARCHIVE = 2;
+}
+
+// NEXT_TAG = 11
 message LaunchPresetRequest {
   string assignment_id = 1;
   string preset_id = 2;
@@ -2131,7 +2147,12 @@ message LaunchPresetRequest {
   // once per DUT.
   string dut_hostname = 4;
   // Required if PresetView.test_build is REQUIRED, allowed if OPTIONAL.
-  // Android build ID or Google Drive file ID.
+  // Android build ID or Google Drive file ID; the source is test_source
+  // when set, otherwise inferred from the ID. It must match the source of
+  // PresetTestBuildResolution.input or
+  // of one of its alternative_inputs; any other source is rejected with
+  // INVALID_ARGUMENT. A Google Drive file ID replaces the preset's
+  // -test-target, -test-branch and -test-arch flags.
   string test_build = 5;
   // Required target DUT pool for satlab_run presets (both POOL and
   // SINGLE_DUT). Unused for LABQUAL.
@@ -2143,6 +2164,19 @@ message LaunchPresetRequest {
   // firmware_version (or Satlab stable firmware if unset). Rejected for
   // non-LabQual presets.
   string firmware_version = 8;
+  // Optional Android Build test target (e.g. "test_suites_x86_64") for
+  // test_build. Valid only together with an Android build ID in test_build
+  // and when the matching AndroidBuildInput has target_selectable set; a
+  // target without test_build, next to a Google Drive file ID, or for a
+  // preset whose target cannot be chosen is rejected with INVALID_ARGUMENT.
+  // Empty uses AndroidBuildInput.default_target, so it is required with an
+  // Android build ID when target_selectable is set and default_target is
+  // empty.
+  string test_target = 9;
+  // Optional source of test_build. TEST_SOURCE_UNSPECIFIED infers it from
+  // the ID. Otherwise a test_build of another source is rejected with
+  // INVALID_ARGUMENT, and so is a test_source without a test_build.
+  TestSource test_source = 10;
 }
 
 // NEXT_TAG = 6
@@ -2203,11 +2237,18 @@ message LaunchAssignmentPresetsRequest {
 }
 
 // Per-preset test build override for LaunchAssignmentPresetsRequest.
-// NEXT_TAG = 2
+// NEXT_TAG = 4
 message TestBuildOverride {
   // Android build ID or Google Drive file ID; same semantics as
   // LaunchPresetRequest.test_build.
   string test_build = 1;
+  // Optional Android Build test target; same semantics as
+  // LaunchPresetRequest.test_target (valid only together with an Android
+  // build ID in test_build).
+  string test_target = 2;
+  // Optional source of test_build; same semantics as
+  // LaunchPresetRequest.test_source.
+  TestSource test_source = 3;
 }
 
 // NEXT_TAG = 4
@@ -2243,7 +2284,7 @@ message ResolvePresetTestBuildsResponse {
 }
 
 // Resolved test build defaults and picker configuration for one preset.
-// NEXT_TAG = 9
+// NEXT_TAG = 10
 message PresetTestBuildResolution {
   string preset_id = 1;
   // Detected suite slug (e.g. "cts", "gts", "sts", "vts"); empty for non-xTS.
@@ -2261,6 +2302,19 @@ message PresetTestBuildResolution {
   oneof input {
     AndroidBuildInput android_build = 7;
     DriveArchiveInput drive_archive = 8;
+  }
+  // Test build sources other than the default `input` that a launch will
+  // accept, each with its own input configuration. At most one per kind,
+  // never the same kind as `input`. Empty when the source cannot be changed.
+  repeated TestBuildInput alternative_inputs = 9;
+}
+
+// Input configuration for one test build source.
+// NEXT_TAG = 3
+message TestBuildInput {
+  oneof input {
+    AndroidBuildInput android_build = 1;
+    DriveArchiveInput drive_archive = 2;
   }
 }
 
@@ -2298,9 +2352,11 @@ message ResolvedTestBuild {
 }
 
 // Input configuration for choosing an Android Build test build override.
-// NEXT_TAG = 5
+// NEXT_TAG = 7
 message AndroidBuildInput {
   // Targets passed to ListAndroidBuilds when listing selectable test builds.
+  // A lookup filter only, not necessarily the launch target; see
+  // default_target.
   repeated string targets = 1;
   // Targets passed to ListAndroidBranches when discovering available branches
   // (may differ from targets for test-suite targets).
@@ -2312,6 +2368,13 @@ message AndroidBuildInput {
   // presets carrying -test-branch, whose -test-branch flag is stripped on
   // an explicit -test-build override).
   bool branch_locked = 4;
+  // True when the caller may choose the test target (test_target on the
+  // launch request), e.g. from ListAndroidTargets with test_suites_only.
+  bool target_selectable = 5;
+  // Test target that applies when the launch sends no test_target; empty
+  // when none applies. When target_selectable is set and this is empty, a
+  // test_target is mandatory with an Android build ID.
+  string default_target = 6;
 }
 
 // Input configuration for choosing a Google Drive test archive override.

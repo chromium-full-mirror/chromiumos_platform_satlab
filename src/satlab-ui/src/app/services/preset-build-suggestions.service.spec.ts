@@ -19,12 +19,15 @@ import {
   ListAndroidBranchesResponse,
   ListAndroidBuildsRequest,
   ListAndroidBuildsResponse,
+  ListAndroidTargetsRequest,
+  ListAndroidTargetsResponse,
   ListDriveRequest,
   ListDriveResponse,
   PresetTestBuildResolution,
   ResolvedTestBuild,
   ResolvePresetTestBuildsRequest,
   ResolvePresetTestBuildsResponse,
+  TestBuildInput,
   XtsPinVariant,
 } from './satlabrpc_pb';
 import {
@@ -36,6 +39,7 @@ interface ISuggestionsClient {
   getAndroidBuildBranch: jasmine.Spy;
   listAndroidBranches: jasmine.Spy;
   listAndroidBuilds: jasmine.Spy;
+  listAndroidTargets: jasmine.Spy;
   listDrive: jasmine.Spy;
 }
 
@@ -64,6 +68,7 @@ describe('PresetBuildSuggestionsService', () => {
       getAndroidBuildBranch: spyOn(rawClient, 'getAndroidBuildBranch'),
       listAndroidBranches: spyOn(rawClient, 'listAndroidBranches'),
       listAndroidBuilds: spyOn(rawClient, 'listAndroidBuilds'),
+      listAndroidTargets: spyOn(rawClient, 'listAndroidTargets'),
       listDrive: spyOn(rawClient, 'listDrive'),
     };
     rpcClient = {
@@ -388,6 +393,52 @@ describe('PresetBuildSuggestionsService', () => {
     });
   });
 
+  describe('listTestTargets', () => {
+    it('skips blank branches', async () => {
+      expect(await firstValueFrom(service.listTestTargets(' '))).toEqual([]);
+      expect(client.listAndroidTargets).not.toHaveBeenCalled();
+    });
+
+    it('requests test suites only and caches separate copies by branch', async () => {
+      client.listAndroidTargets.and.resolveTo(
+        new ListAndroidTargetsResponse().setTargetsList([' b ', 'a', 'b', ''])
+      );
+
+      const first = await firstValueFrom(service.listTestTargets(' main '));
+      first.push('mutated');
+      expect(await firstValueFrom(service.listTestTargets('main'))).toEqual([
+        'b',
+        'a',
+      ]);
+      expect(client.listAndroidTargets).toHaveBeenCalledOnceWith(
+        new ListAndroidTargetsRequest()
+          .setBranch('main')
+          .setTestSuitesOnly(true),
+        {deadline: String(BASE_NOW_MS + SUGGESTIONS_RPC_TIMEOUT_MS)}
+      );
+
+      await firstValueFrom(service.listTestTargets('release'));
+      expect(client.listAndroidTargets).toHaveBeenCalledTimes(2);
+      service.clearCache();
+      await firstValueFrom(service.listTestTargets('main'));
+      expect(client.listAndroidTargets).toHaveBeenCalledTimes(3);
+    });
+
+    it('allows retry after a target lookup fails', async () => {
+      client.listAndroidTargets.and.rejectWith(new Error('unavailable'));
+      await expectAsync(
+        firstValueFrom(service.listTestTargets('main'))
+      ).toBeRejectedWithError('unavailable');
+
+      client.listAndroidTargets.and.resolveTo(
+        new ListAndroidTargetsResponse().setTargetsList(['test_suites_arm64'])
+      );
+      expect(await firstValueFrom(service.listTestTargets('main'))).toEqual([
+        'test_suites_arm64',
+      ]);
+    });
+  });
+
   describe('listBuilds', () => {
     it('short-circuits missing board, branch, or targets', async () => {
       expect(await firstValueFrom(service.listBuilds('', 'b', ['t']))).toEqual(
@@ -667,6 +718,42 @@ describe('PresetBuildSuggestionsService', () => {
         })
       );
       expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(2);
+    });
+
+    it('deep-clones alternative inputs and retains target settings', async () => {
+      const resolution = new PresetTestBuildResolution()
+        .setDriveArchive(new DriveArchiveInput().setDriveType('sts'))
+        .setAlternativeInputsList([
+          new TestBuildInput().setAndroidBuild(
+            new AndroidBuildInput()
+              .setTargetsList(['lookup'])
+              .setDefaultTarget('target')
+              .setTargetSelectable(true)
+          ),
+        ]);
+      rpcClient.resolvePresetTestBuilds.and.resolveTo(
+        new ResolvePresetTestBuildsResponse().setItemsList([resolution])
+      );
+      const params = {assignmentId: 'a-1'};
+      const [first] = await firstValueFrom(
+        service.resolvePresetTestBuilds(params)
+      );
+      const [second] = await firstValueFrom(
+        service.resolvePresetTestBuilds(params)
+      );
+
+      expect(first.alternativeInputs).not.toBe(second.alternativeInputs);
+      const a = first.alternativeInputs?.[0];
+      const b = second.alternativeInputs?.[0];
+      if (a?.kind !== 'android_build' || b?.kind !== 'android_build') {
+        return fail('Missing Android alternative');
+      }
+      expect(a.targets).not.toBe(b.targets);
+      expect(a.branchLookupTargets).not.toBe(b.branchLookupTargets);
+      expect(b.targets).toEqual(['lookup']);
+      expect(b.targetSelectable).toBeTrue();
+      expect(b.defaultTarget).toBe('target');
+      expect(rpcClient.resolvePresetTestBuilds).toHaveBeenCalledTimes(1);
     });
 
     it('does not cache responses with warnings or RPC errors so retries re-fetch', async () => {

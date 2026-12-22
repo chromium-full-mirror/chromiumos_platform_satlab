@@ -29,6 +29,7 @@ import {
   ResolvePresetTestBuildsResponse,
   TaskBuildLinkRequest,
   TaskBuildLinkResponse,
+  TestSource,
 } from './satlabrpc_pb';
 
 type Metadata = {[key: string]: string};
@@ -236,6 +237,7 @@ describe('SatlabRpcService presets RPCs', () => {
       expect(req.getOsBuild()).toBe('');
       expect(req.getDutHostname()).toBe('');
       expect(req.getTestBuild()).toBe('');
+      expect(req.getTestTarget()).toBe('');
       expect(req.getPool()).toBe('');
       expect(req.getConfirmSupplemental()).toBeFalse();
       expect(req.getFirmwareVersion()).toBe('');
@@ -259,9 +261,32 @@ describe('SatlabRpcService presets RPCs', () => {
       expect(req.getOsBuild()).toBe('15200215');
       expect(req.getDutHostname()).toBe('dut-1');
       expect(req.getTestBuild()).toBe('R120-1234.0.0');
+      expect(req.getTestSource()).toBe(TestSource.TEST_SOURCE_UNSPECIFIED);
       expect(req.getPool()).toBe('partner-pool');
       expect(req.getConfirmSupplemental()).toBeTrue();
       expect(req.getFirmwareVersion()).toBe('15217.500.0');
+    });
+
+    it('serializes source and target only with an explicit test build', async () => {
+      const params: ILaunchPresetParams = {
+        ...minimal,
+        testTarget: ' test_suites_arm64 ',
+        testSource: 'android_build',
+      };
+      await service.launchPreset({...params, testBuild: ' 123 '});
+      const req = LaunchPresetRequest.deserializeBinary(
+        lastRequest().serializeBinary()
+      );
+      expect(req.getTestBuild()).toBe('123');
+      expect(req.getTestTarget()).toBe('test_suites_arm64');
+      expect(req.getTestSource()).toBe(TestSource.TEST_SOURCE_ANDROID_BUILD);
+
+      await service.launchPreset({...params, testBuild: ' '});
+      expect(lastRequest().getTestBuild()).toBe('');
+      expect(lastRequest().getTestTarget()).toBe('');
+      expect(lastRequest().getTestSource()).toBe(
+        TestSource.TEST_SOURCE_UNSPECIFIED
+      );
     });
 
     it('maps undefined dutHostname to an empty string', async () => {
@@ -369,10 +394,18 @@ describe('SatlabRpcService presets RPCs', () => {
       await service.launchAssignmentPresets({
         ...minimal,
         testBuildOverrides: {
-          a: {testBuild: ' 123 '},
+          a: {
+            testBuild: ' 123 ',
+            testTarget: ' test_suites_arm64 ',
+            testSource: 'android_build',
+          },
           b: {testBuild: ''},
-          c: {testBuild: '  '},
-          d: {testBuild: 'drive-file'},
+          c: {
+            testBuild: '  ',
+            testTarget: 'unused',
+            testSource: 'android_build',
+          },
+          d: {testBuild: 'drive-file', testSource: 'drive_archive'},
         },
       });
 
@@ -381,7 +414,15 @@ describe('SatlabRpcService presets RPCs', () => {
       ).getTestBuildOverridesMap();
       expect(builds.getLength()).toBe(2);
       expect(builds.get('a')?.getTestBuild()).toBe('123');
+      expect(builds.get('a')?.getTestTarget()).toBe('test_suites_arm64');
+      expect(builds.get('a')?.getTestSource()).toBe(
+        TestSource.TEST_SOURCE_ANDROID_BUILD
+      );
       expect(builds.get('d')?.getTestBuild()).toBe('drive-file');
+      expect(builds.get('d')?.getTestTarget()).toBe('');
+      expect(builds.get('d')?.getTestSource()).toBe(
+        TestSource.TEST_SOURCE_DRIVE_ARCHIVE
+      );
     });
 
     it('maps undefined presetIds to an empty list', async () => {
@@ -595,7 +636,10 @@ describe('SatlabRpcService presets RPCs', () => {
             branchLookupTargets: [],
             defaultBranch: '',
             branchLocked: false,
+            targetSelectable: false,
+            defaultTarget: '',
           },
+          alternativeInputs: [],
         },
       ]);
     });

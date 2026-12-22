@@ -80,6 +80,10 @@ export interface ILaunchPresetParams {
   readonly osBuild?: string;
   readonly dutHostname?: string;
   readonly testBuild?: string;
+  /** Optional target override for an explicit Android test build. */
+  readonly testTarget?: string;
+  /** Selected source of an explicit build; omit for server inference. */
+  readonly testSource?: IPresetTestBuildInput['kind'];
   readonly pool?: string;
   readonly confirmSupplemental?: boolean;
   /** Optional bare LabQual firmware version override (e.g. "15217.500.0"). */
@@ -140,6 +144,7 @@ export interface IResolvedTestBuild {
 
 export interface IAndroidBuildInput {
   readonly kind: 'android_build';
+  /** Build lookup filters, not necessarily the launch target. */
   readonly targets: readonly string[];
   readonly branchLookupTargets: readonly string[];
   readonly defaultBranch: string;
@@ -149,6 +154,10 @@ export interface IAndroidBuildInput {
    * on an explicit `-test-build` override.
    */
   readonly branchLocked: boolean;
+  /** Whether an explicit Android build may override its test target. */
+  readonly targetSelectable?: boolean;
+  /** When selectable and empty, an explicit Android build needs a target. */
+  readonly defaultTarget?: string;
 }
 
 export interface IDriveArchiveInput {
@@ -175,6 +184,8 @@ export interface IPresetTestBuildResolution {
   readonly warnings: readonly string[];
   /** Input configuration for choosing a test build; null when not editable. */
   readonly input: IPresetTestBuildInput | null;
+  /** Other test build sources offered by the server, one per kind. */
+  readonly alternativeInputs?: readonly IPresetTestBuildInput[];
 }
 
 export interface IResolvePresetTestBuildsParams {
@@ -198,6 +209,9 @@ export interface IDriveFile {
 
 export interface ITestBuildOverride {
   readonly testBuild: string;
+  readonly testTarget?: string;
+  /** Selected source of an explicit build; omit for server inference. */
+  readonly testSource?: IPresetTestBuildInput['kind'];
 }
 
 export interface ILaunchAssignmentPresetsParams {

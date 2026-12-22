@@ -32,6 +32,7 @@ import {
   toLaunchAssignmentPresetsResult,
   toLaunchPresetResult,
   toProtoSelection,
+  toProtoTestSource,
   toResolvePresetTestBuildsResponse,
 } from './presets-proto-mapper';
 import {
@@ -1478,15 +1479,21 @@ export class SatlabRpcService {
   public async launchPreset(
     params: ILaunchPresetParams
   ): Promise<ILaunchPresetResult> {
+    const build = params.testBuild?.trim() ?? '';
     const req = new LaunchPresetRequest()
       .setAssignmentId(params.assignmentId)
       .setPresetId(params.presetId)
       .setOsBuild(params.osBuild ?? '')
       .setDutHostname(params.dutHostname ?? '')
-      .setTestBuild(params.testBuild ?? '')
       .setPool(params.pool ?? '')
       .setConfirmSupplemental(Boolean(params.confirmSupplemental))
       .setFirmwareVersion(params.firmwareVersion ?? '');
+    if (build) {
+      req
+        .setTestBuild(build)
+        .setTestTarget(params.testTarget?.trim() ?? '')
+        .setTestSource(toProtoTestSource(params.testSource));
+    }
     const resp = await this.client.launchPreset(
       req,
       deadlineMetadata(LAUNCH_PRESET_RPC_TIMEOUT_MS)
@@ -1509,9 +1516,11 @@ export class SatlabRpcService {
     )) {
       const build = override.testBuild.trim();
       if (build) {
-        req
-          .getTestBuildOverridesMap()
-          .set(id, new TestBuildOverride().setTestBuild(build));
+        const value = new TestBuildOverride()
+          .setTestBuild(build)
+          .setTestTarget(override.testTarget?.trim() ?? '')
+          .setTestSource(toProtoTestSource(override.testSource));
+        req.getTestBuildOverridesMap().set(id, value);
       }
     }
     const resp = await this.client.launchAssignmentPresets(

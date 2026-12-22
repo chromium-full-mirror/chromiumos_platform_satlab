@@ -15,6 +15,7 @@ import {
   GetAndroidBuildBranchRequest,
   ListAndroidBranchesRequest,
   ListAndroidBuildsRequest,
+  ListAndroidTargetsRequest,
   ListDriveRequest,
 } from './satlabrpc_pb';
 import {
@@ -92,23 +93,17 @@ function normalizeDriveFiles(files: readonly IDriveFile[]): IDriveFile[] {
 }
 
 function clonePresetTestBuildInput(
-  input: IPresetTestBuildInput | null
-): IPresetTestBuildInput | null {
-  if (!input) {
-    return null;
-  }
+  input: IPresetTestBuildInput
+): IPresetTestBuildInput {
   if (input.kind === 'android_build') {
     return {
-      kind: 'android_build',
+      ...input,
       targets: [...input.targets],
       branchLookupTargets: [...input.branchLookupTargets],
-      defaultBranch: input.defaultBranch,
-      branchLocked: input.branchLocked,
     };
   }
   return {
-    kind: 'drive_archive',
-    driveType: input.driveType,
+    ...input,
     pinnedVariants: input.pinnedVariants.map(variant => ({...variant})),
   };
 }
@@ -123,7 +118,8 @@ function clonePresetTestBuildResolution(
     required: item.required,
     allowOverride: item.allowOverride,
     warnings: [...item.warnings],
-    input: clonePresetTestBuildInput(item.input),
+    input: item.input && clonePresetTestBuildInput(item.input),
+    alternativeInputs: item.alternativeInputs?.map(clonePresetTestBuildInput),
   };
 }
 
@@ -141,6 +137,7 @@ export class PresetBuildSuggestionsService {
   private readonly client: SatlabRpcServiceClient;
   private readonly branchByBuildCache = new Map<string, ICachedEntry<string>>();
   private readonly branchesCache = new Map<string, ICachedEntry<string[]>>();
+  private readonly testTargetsCache = new Map<string, ICachedEntry<string[]>>();
   private readonly buildsCache = new Map<string, ICachedEntry<string[]>>();
   private readonly resolvedTestBuildsCache = new Map<
     string,
@@ -155,10 +152,11 @@ export class PresetBuildSuggestionsService {
     this.client = new SatlabRpcServiceClient(getRPCHost());
   }
 
-  /** Clears all cached branch, build, resolution, and Drive lookups. */
+  /** Clears all cached lookups. */
   clearCache(): void {
     this.branchByBuildCache.clear();
     this.branchesCache.clear();
+    this.testTargetsCache.clear();
     this.buildsCache.clear();
     this.resolvedTestBuildsCache.clear();
     this.driveFilesCache.clear();
@@ -216,6 +214,27 @@ export class PresetBuildSuggestionsService {
             deadlineMetadata(SUGGESTIONS_RPC_TIMEOUT_MS)
           )
           .then(resp => dedupePreservingOrder(resp.getBranchesList()));
+      },
+      clone: items => [...items],
+    });
+  }
+
+  /** Lists only targets that hold test suites on the selected branch. */
+  listTestTargets(branch: string): Observable<string[]> {
+    const normalizedBranch = branch.trim();
+    if (!normalizedBranch) {
+      return of([]);
+    }
+    return getCachedObservable({
+      cache: this.testTargetsCache,
+      key: normalizedBranch,
+      loader: () => {
+        const req = new ListAndroidTargetsRequest()
+          .setBranch(normalizedBranch)
+          .setTestSuitesOnly(true);
+        return this.client
+          .listAndroidTargets(req, deadlineMetadata(SUGGESTIONS_RPC_TIMEOUT_MS))
+          .then(resp => dedupePreservingOrder(resp.getTargetsList()));
       },
       clone: items => [...items],
     });

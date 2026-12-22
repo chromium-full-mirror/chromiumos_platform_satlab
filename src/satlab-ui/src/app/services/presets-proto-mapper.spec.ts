@@ -31,6 +31,7 @@ import {
   PresetView,
   ResolvedTestBuild,
   ResolvePresetTestBuildsResponse,
+  TestBuildInput,
   XtsPinVariant,
 } from './satlabrpc_pb';
 
@@ -356,7 +357,9 @@ describe('presets-proto-mapper', () => {
       .setTargetsList(['test_suites_x86_64'])
       .setBranchLookupTargetsList(['brya-trunk_staging-userdebug'])
       .setDefaultBranch('git_main-cts')
-      .setBranchLocked(true);
+      .setBranchLocked(true)
+      .setTargetSelectable(true)
+      .setDefaultTarget('desktop_test_suites_x86_64');
     const android = toAndroidBuildInput(androidProto);
     expect(android).toEqual({
       kind: 'android_build',
@@ -364,6 +367,8 @@ describe('presets-proto-mapper', () => {
       branchLookupTargets: ['brya-trunk_staging-userdebug'],
       defaultBranch: 'git_main-cts',
       branchLocked: true,
+      targetSelectable: true,
+      defaultTarget: 'desktop_test_suites_x86_64',
     });
     (android.targets as string[]).push('mutated');
     (android.branchLookupTargets as string[]).push('mutated');
@@ -410,6 +415,7 @@ describe('presets-proto-mapper', () => {
       allowOverride: false,
       warnings: [],
       input: null,
+      alternativeInputs: [],
     });
 
     const ctsRes = new PresetTestBuildResolution()
@@ -469,7 +475,10 @@ describe('presets-proto-mapper', () => {
           branchLookupTargets: ['brya-userdebug'],
           defaultBranch: 'git_main-cts',
           branchLocked: false,
+          targetSelectable: false,
+          defaultTarget: '',
         },
+        alternativeInputs: [],
       },
       {
         presetId: 'p-gts',
@@ -489,6 +498,7 @@ describe('presets-proto-mapper', () => {
           driveType: 'gts',
           pinnedVariants: [],
         },
+        alternativeInputs: [],
       },
     ]);
 
@@ -499,6 +509,35 @@ describe('presets-proto-mapper', () => {
     expect(
       toResolvePresetTestBuildsResponse(new ResolvePresetTestBuildsResponse())
     ).toEqual([]);
+  });
+
+  it('keeps only the first known alternative per non-default source', () => {
+    const resolution = new PresetTestBuildResolution()
+      .setAndroidBuild(new AndroidBuildInput())
+      .setAlternativeInputsList([
+        new TestBuildInput(),
+        new TestBuildInput().setAndroidBuild(new AndroidBuildInput()),
+        new TestBuildInput().setDriveArchive(
+          new DriveArchiveInput().setDriveType('sts')
+        ),
+        new TestBuildInput().setDriveArchive(
+          new DriveArchiveInput().setDriveType('other')
+        ),
+      ]);
+
+    expect(toPresetTestBuildResolution(resolution).alternativeInputs).toEqual([
+      {kind: 'drive_archive', driveType: 'sts', pinnedVariants: []},
+    ]);
+  });
+
+  it('ignores alternatives without a recognized default source', () => {
+    const resolution = new PresetTestBuildResolution().setAlternativeInputsList(
+      [new TestBuildInput().setAndroidBuild(new AndroidBuildInput())]
+    );
+
+    expect(toPresetTestBuildResolution(resolution).alternativeInputs).toEqual(
+      []
+    );
   });
 
   it('maps ListDriveResponse.File to IDriveFile', () => {

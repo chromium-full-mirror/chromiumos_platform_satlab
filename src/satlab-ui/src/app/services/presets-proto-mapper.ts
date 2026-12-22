@@ -29,6 +29,8 @@ import {
   PresetView,
   ResolvedTestBuild,
   ResolvePresetTestBuildsResponse,
+  TestBuildInput,
+  TestSource,
   XtsPinVariant,
 } from './satlabrpc_pb';
 
@@ -69,6 +71,19 @@ export function toProtoSelection(
     return LaunchAssignmentPresetsRequest.Selection.PENDING_AND_INCOMPLETE;
   }
   return LaunchAssignmentPresetsRequest.Selection.ALL;
+}
+
+export function toProtoTestSource(
+  source?: IPresetTestBuildInput['kind']
+): TestSource {
+  switch (source) {
+    case 'android_build':
+      return TestSource.TEST_SOURCE_ANDROID_BUILD;
+    case 'drive_archive':
+      return TestSource.TEST_SOURCE_DRIVE_ARCHIVE;
+    default:
+      return TestSource.TEST_SOURCE_UNSPECIFIED;
+  }
 }
 
 export function toPresetView(proto: PresetView): IPresetView {
@@ -197,6 +212,8 @@ export function toAndroidBuildInput(
     branchLookupTargets: [...proto.getBranchLookupTargetsList()],
     defaultBranch: proto.getDefaultBranch(),
     branchLocked: proto.getBranchLocked(),
+    targetSelectable: proto.getTargetSelectable(),
+    defaultTarget: proto.getDefaultTarget(),
   };
 }
 
@@ -211,25 +228,33 @@ export function toDriveArchiveInput(
 }
 
 export function toPresetTestBuildInput(
-  proto: PresetTestBuildResolution
+  proto: PresetTestBuildResolution | TestBuildInput
 ): IPresetTestBuildInput | null {
-  switch (proto.getInputCase()) {
-    case PresetTestBuildResolution.InputCase.ANDROID_BUILD: {
-      const android = proto.getAndroidBuild();
-      return android ? toAndroidBuildInput(android) : null;
-    }
-    case PresetTestBuildResolution.InputCase.DRIVE_ARCHIVE: {
-      const drive = proto.getDriveArchive();
-      return drive ? toDriveArchiveInput(drive) : null;
-    }
-    default:
-      return null;
+  // The two oneofs have the same getters but different field numbers.
+  const android = proto.getAndroidBuild();
+  if (android) {
+    return toAndroidBuildInput(android);
   }
+  const drive = proto.getDriveArchive();
+  return drive ? toDriveArchiveInput(drive) : null;
 }
 
 export function toPresetTestBuildResolution(
   proto: PresetTestBuildResolution
 ): IPresetTestBuildResolution {
+  const input = toPresetTestBuildInput(proto);
+  const alternativeInputs: IPresetTestBuildInput[] = [];
+  // Never promote an alternative when the default source is unknown.
+  if (input) {
+    const seen = new Set([input.kind]);
+    for (const candidate of proto.getAlternativeInputsList()) {
+      const alternative = toPresetTestBuildInput(candidate);
+      if (alternative && !seen.has(alternative.kind)) {
+        seen.add(alternative.kind);
+        alternativeInputs.push(alternative);
+      }
+    }
+  }
   return {
     presetId: proto.getPresetId(),
     suite: proto.getSuite(),
@@ -237,7 +262,8 @@ export function toPresetTestBuildResolution(
     required: proto.getRequired(),
     allowOverride: proto.getAllowOverride(),
     warnings: [...proto.getWarningsList()],
-    input: toPresetTestBuildInput(proto),
+    input,
+    alternativeInputs,
   };
 }
 
