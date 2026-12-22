@@ -1,6 +1,7 @@
 import {
   IPresetTestBuildInput,
   IPresetTestBuildResolution,
+  ITestBuildOverride,
   trimText,
 } from '../../models/presets';
 import {
@@ -135,6 +136,25 @@ export function reconcileChoice(
     isValid: !result.issue,
     issue: result.issue,
     testTarget: result.testTarget,
+  };
+}
+
+/** The server infers the source only for legacy manual entries. */
+export function explicitTestBuild(
+  state?: ITestBuildFieldState | null
+): ITestBuildOverride | undefined {
+  if (!state?.isValid || !state.value) {
+    return undefined;
+  }
+  const testSource = selectedInput(state.resolution, state.choice)?.kind;
+  if (!testSource) {
+    return undefined;
+  }
+  const testTarget = testSource === 'android_build' ? state.testTarget : '';
+  return {
+    testBuild: state.value,
+    testSource,
+    ...(testTarget ? {testTarget} : {}),
   };
 }
 

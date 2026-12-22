@@ -46,6 +46,7 @@ import {
   buildPresetLaunchDetails,
   formatResolvedTestBuildDetail,
 } from '../technical-details/technical-details-helpers';
+import {explicitTestBuild} from '../test-build-field/test-build-choice';
 import {TestBuildFieldComponent} from '../test-build-field/test-build-field.component';
 import {ITestBuildFieldState} from '../test-build-field/test-build-helpers';
 import {LabqualDutResultsComponent} from './labqual-dut-results.component';
@@ -431,7 +432,7 @@ export class LaunchPresetDialogComponent implements OnDestroy {
     const allowOverride =
       this.testBuildState()?.resolution?.allowOverride ??
       this.preset.testBuild !== 'NONE';
-    return dialogHelpers.buildPresetLaunchParams({
+    const params = dialogHelpers.buildPresetLaunchParams({
       assignment: this.assignment,
       preset: this.preset,
       dutHostname: dialogHelpers.resolveTargetDut(
@@ -448,5 +449,9 @@ export class LaunchPresetDialogComponent implements OnDestroy {
         this.requiresSupplementalConfirm() && this.confirmSupplemental(),
       firmwareVersion: this.firmware.effectiveOverride(),
     });
+    const override = explicitTestBuild(this.testBuildState());
+    return override && params.testBuild === override.testBuild
+      ? {...params, ...override}
+      : params;
   }
 }

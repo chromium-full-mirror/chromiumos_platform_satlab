@@ -3559,16 +3559,18 @@ describe('RunAllDialogComponent', () => {
       query('pinned-variant-btn')!.click();
       fixture.detectChanges();
       toggle();
-      expect(text('runnable-test-build-badge')).toBe('Selected: arm.zip');
+      expect(text('runnable-test-build-badge')).toBe('Drive: arm.zip');
       toggle();
       enterBuild('test-build-input', 'file-id');
       toggle();
-      expect(text('runnable-test-build-badge')).toBe('Override: archive.zip');
+      expect(text('runnable-test-build-badge')).toBe('Drive: archive.zip');
       dashboardSpy.launchAssignmentPresets.and.returnValue(of(makeResult()));
       api.submit();
       expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
         jasmine.objectContaining({
-          testBuildOverrides: {'p-sts': {testBuild: 'file-id'}},
+          testBuildOverrides: {
+            'p-sts': {testBuild: 'file-id', testSource: 'drive_archive'},
+          },
         })
       );
     });
@@ -3688,7 +3690,7 @@ describe('RunAllDialogComponent', () => {
             el.querySelectorAll('[data-testid="runnable-test-build-badge"]'),
             badge => badge.textContent?.trim()
           )
-        ).toEqual(['Override: 12345', 'Selected: arm.zip']);
+        ).toEqual(['Android: 12345', 'Drive: arm.zip']);
         expect(api.canSubmit()).toBeFalse();
         api.submit();
         expect(dashboardSpy.launchAssignmentPresets).not.toHaveBeenCalled();
@@ -3704,8 +3706,8 @@ describe('RunAllDialogComponent', () => {
           osBuild: '15999998',
           presetIds: ['p-cts', 'p-sts'],
           testBuildOverrides: {
-            'p-cts': {testBuild: '12345'},
-            'p-sts': {testBuild: 'id-arm'},
+            'p-cts': {testBuild: '12345', testSource: 'android_build'},
+            'p-sts': {testBuild: 'id-arm', testSource: 'drive_archive'},
           },
         })
       );
@@ -3750,15 +3752,15 @@ describe('RunAllDialogComponent', () => {
       enterBuild('test-build-input', ' 12345 ');
       query('toggle-test-build')!.click();
       fixture.detectChanges();
-      expect(text('runnable-test-build-badge')).toBe('Override: 12345');
+      expect(text('runnable-test-build-badge')).toBe('Android: 12345');
       expect(suggestionsSpy.resolvePresetTestBuilds).toHaveBeenCalledTimes(1);
 
       api.submit();
       expect(dashboardSpy.launchAssignmentPresets).toHaveBeenCalledWith(
         jasmine.objectContaining({
           testBuildOverrides: {
-            'p-cts': {testBuild: '12345'},
-            'p-sts': {testBuild: 'id-arm'},
+            'p-cts': {testBuild: '12345', testSource: 'android_build'},
+            'p-sts': {testBuild: 'id-arm', testSource: 'drive_archive'},
           },
         })
       );

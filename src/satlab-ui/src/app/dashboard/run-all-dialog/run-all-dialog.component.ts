@@ -65,10 +65,12 @@ import {
 } from '../dialog-helpers';
 import {TechnicalDetailsComponent} from '../technical-details/technical-details.component';
 import {buildRunAllDetails} from '../technical-details/technical-details-helpers';
+import {
+  explicitTestBuild,
+  testBuildSummary,
+} from '../test-build-field/test-build-choice';
 import {TestBuildFieldComponent} from '../test-build-field/test-build-field.component';
 import {
-  formatResolvedTestBuildBadge,
-  isTestBuildOverridden,
   ITestBuildFieldState,
   TEST_BUILD_DEBOUNCE_MS,
 } from '../test-build-field/test-build-helpers';
@@ -498,18 +500,14 @@ export class RunAllDialogComponent implements OnDestroy {
   }
 
   protected testBuildBadge(presetId: string): string {
-    const res = this.testBuildPicker(presetId);
-    const state = this.testBuildStatesById().get(presetId);
-    const value = trimText(state?.value);
-    if (res && value) {
-      const label = trimText(state?.displayName) || value;
-      return isTestBuildOverridden(value, res, false)
-        ? `Override: ${label}`
-        : `Selected: ${label}`;
-    }
-    return this.refreshingDefaults()
-      ? ''
-      : formatResolvedTestBuildBadge(this.resolutionsById().get(presetId));
+    const state = this.testBuildPicker(presetId)
+      ? this.testBuildStatesById().get(presetId)
+      : undefined;
+    return testBuildSummary(
+      this.resolutionsById().get(presetId),
+      state,
+      this.refreshingDefaults()
+    );
   }
 
   private chosenTestBuildOverrides(
@@ -517,9 +515,9 @@ export class RunAllDialogComponent implements OnDestroy {
   ): Record<string, ITestBuildOverride> {
     const overrides = new Map<string, ITestBuildOverride>();
     for (const id of presetIds) {
-      const value = trimText(this.testBuildStatesById().get(id)?.value);
-      if (value && this.testBuildPicker(id)) {
-        overrides.set(id, {testBuild: value});
+      const override = explicitTestBuild(this.testBuildStatesById().get(id));
+      if (override && this.testBuildPicker(id)) {
+        overrides.set(id, override);
       }
     }
     return Object.fromEntries(overrides);

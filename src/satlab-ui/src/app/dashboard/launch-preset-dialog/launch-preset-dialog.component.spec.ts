@@ -1135,7 +1135,10 @@ describe('LaunchPresetDialogComponent', () => {
       dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
       submitBtn(fixture).click();
       expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
-        jasmine.objectContaining({testBuild: 'file-id'})
+        jasmine.objectContaining({
+          testBuild: 'file-id',
+          testSource: 'drive_archive',
+        })
       );
     });
 
@@ -3553,13 +3556,16 @@ describe('LaunchPresetDialogComponent', () => {
         testField.querySelector('[data-testid="toggle-branch-picker-btn"]')
       ).toBeNull();
 
-      // Pasting an arbitrary Drive file ID remains 100% submittable.
+      // Pass the selected source to the server even for a pasted ID.
       typeInto(fixture, 'test-build-input', '1AbCdEfGhIjKlMnOpQrStUvWxYz');
       expect(submitBtn(fixture).disabled).toBeFalse();
       dashboardSpy.launchPreset.and.returnValue(of(makeResult()));
       submitBtn(fixture).click();
       expect(dashboardSpy.launchPreset).toHaveBeenCalledWith(
-        jasmine.objectContaining({testBuild: '1AbCdEfGhIjKlMnOpQrStUvWxYz'})
+        jasmine.objectContaining({
+          testBuild: '1AbCdEfGhIjKlMnOpQrStUvWxYz',
+          testSource: 'android_build',
+        })
       );
     });
 

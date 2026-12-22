@@ -29,11 +29,11 @@ import {
 import {PresetBuildSuggestionsService} from '../../services/preset-build-suggestions.service';
 import {BuildAutocompleteFieldComponent} from '../build-autocomplete-field/build-autocomplete-field.component';
 import {DriveArchiveFieldComponent} from './drive-archive-field.component';
+import {testBuildSummary} from './test-build-choice';
 import {TestBuildController} from './test-build-controller';
 import {
   areTestBuildFieldStatesEqual,
   formatResolvedTestBuildHint,
-  formatResolvedTestBuildBadge,
   formatTestBuildOverrideLabel,
   isTestBuildOverridden,
   ITestBuildFieldState,
@@ -87,9 +87,7 @@ export class TestBuildFieldComponent implements OnChanges {
   protected readonly summary = computed(() => {
     const state = this.fieldState();
     return (
-      state.displayName ||
-      state.value ||
-      formatResolvedTestBuildBadge(state.resolution) ||
+      testBuildSummary(state.resolution ?? undefined, state) ||
       'Use preset default'
     );
   });

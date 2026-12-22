@@ -6,6 +6,7 @@ import {
 import {
   availableInputs,
   evaluateChoice,
+  explicitTestBuild,
   initialChoice,
   reconcileChoice,
   testBuildSummary,
@@ -193,6 +194,24 @@ describe('test build choices', () => {
     expect(switchedBack?.isValid).toBeFalse();
     expect(switchedBack?.issue).toBe('Target required');
   });
+  it('sends the active source and target only for explicit valid choices', () => {
+    expect(explicitTestBuild({...state, value: ''})).toBeUndefined();
+    expect(explicitTestBuild({...state, isValid: false})).toBeUndefined();
+    expect(explicitTestBuild({...state, testTarget: 'arm'})).toEqual({
+      testBuild: '123',
+      testSource: 'android_build',
+      testTarget: 'arm',
+    });
+    expect(
+      explicitTestBuild({
+        ...state,
+        value: 'file',
+        choice: initialChoice(drive),
+        testTarget: 'arm',
+      })
+    ).toEqual({testBuild: 'file', testSource: 'drive_archive'});
+  });
+
   it('summarizes the actual source even when refreshing', () => {
     expect(testBuildSummary(res)).toBe('Branch: main');
     expect(testBuildSummary(res, undefined, true)).toBe('');
