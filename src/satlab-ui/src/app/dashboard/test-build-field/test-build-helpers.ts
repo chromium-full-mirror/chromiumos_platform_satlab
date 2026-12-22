@@ -5,6 +5,7 @@ import {
   IXtsPinVariant,
   trimText,
 } from '../../models/presets';
+import type {ITestBuildChoice} from './test-build-choice';
 
 /** Debounce delay applied to `osBuild` edits before re-resolving test builds. */
 export const TEST_BUILD_DEBOUNCE_MS = 300;
@@ -19,11 +20,15 @@ export interface ITestBuildFieldState {
    * server-resolved default should be used.
    */
   readonly value: string;
+  /** Partner changes to the source, branch, or target, retained while hidden. */
+  readonly choice?: ITestBuildChoice;
+  readonly testTarget?: string;
+  readonly issue?: string;
   /** Friendly Drive filename when known; `value` remains the submitted ID. */
   readonly displayName?: string;
   /** Effective requirement state (`resolution.required` once loaded, else fallback). */
   readonly required: boolean;
-  /** True when the current value satisfies `required` (`!required || value !== ''`). */
+  /** True when all active source, target and build requirements are met. */
   readonly isValid: boolean;
   /** True while waiting for the debounce or the resolution RPC. */
   readonly loading: boolean;
@@ -55,6 +60,9 @@ export function areTestBuildFieldStatesEqual(
   return (
     a !== null &&
     a.value === b.value &&
+    a.choice === b.choice &&
+    a.testTarget === b.testTarget &&
+    a.issue === b.issue &&
     a.displayName === b.displayName &&
     a.required === b.required &&
     a.isValid === b.isValid &&
