@@ -44,22 +44,28 @@
             *ngIf="isCycleBuild(build)"
             class="build-cycle-tag"
             data-testid="build-cycle-tag"
-            >(Assigned)</span
+            >{{ cycleTag }}</span
           >
         </span>
       </mat-option>
     </mat-autocomplete>
 
     <mat-hint
-      *ngIf="overridden && trimmedCycleBuild(); else defaultHintTpl"
+      *ngIf="showOverrideHint(); else defaultHintTpl"
       class="override-hint inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums"
       [attr.data-testid]="overrideCueTestId || null"
     >
       <mat-icon class="field-icon override-icon shrink-0">warning_amber</mat-icon>
-      <span>Overrides assigned build <strong>{{ trimmedCycleBuild() }}</strong></span>
+      <span *ngIf="trimmedOverrideLabel(); else defaultOverrideLabelTpl">{{
+        trimmedOverrideLabel()
+      }}</span>
+      <ng-template #defaultOverrideLabelTpl>
+        <span>Overrides assigned build <strong>{{ trimmedCycleBuild() }}</strong></span>
+      </ng-template>
       <button
         type="button"
         class="field-link-btn cursor-pointer text-xs font-medium"
+        [attr.aria-label]="'Reset ' + label"
         (click)="resetToCycle.emit()"
         [attr.data-testid]="resetBtnTestId || null"
       >

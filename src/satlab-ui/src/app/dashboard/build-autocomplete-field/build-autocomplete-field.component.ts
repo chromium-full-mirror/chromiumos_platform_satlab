@@ -68,7 +68,10 @@ export class BuildAutocompleteFieldComponent implements OnChanges {
   @Input() placeholder = '';
   @Input() inputName = '';
   @Input() cycleBuild = '';
+  @Input() cycleTag = '(Assigned)';
   @Input() overridden = false;
+  /** Optional custom copy shown in the override hint instead of "Overrides assigned build <id>". */
+  @Input() overrideLabel = '';
   @Input() defaultHint = '';
   @Input() inputTestId = '';
   @Input() hintTestId = '';
@@ -79,6 +82,8 @@ export class BuildAutocompleteFieldComponent implements OnChanges {
   @Input() targets: readonly string[] = [];
   @Input() branchLookupTargets: readonly string[] = [];
   @Input() fixedBranch = '';
+  /** Preselected branch when `fixedBranch` is empty and branch switching stays enabled. */
+  @Input() defaultBranch = '';
   @Input() allowBranchSwitch = true;
   @Input() autoOpenBranchPicker = true;
 
@@ -88,6 +93,13 @@ export class BuildAutocompleteFieldComponent implements OnChanges {
   protected readonly branchPickerId = `branch-picker-${++nextBranchPickerId}`;
   protected readonly valueSig = signal('');
   protected readonly trimmedCycleBuild = signal('');
+  protected readonly overriddenSig = signal(false);
+  protected readonly trimmedOverrideLabel = signal('');
+  protected readonly showOverrideHint = computed(
+    () =>
+      this.overriddenSig() &&
+      (this.trimmedOverrideLabel() !== '' || this.trimmedCycleBuild() !== '')
+  );
   protected readonly state = this.controller.state;
   private readonly isFiltering = signal(false);
 
@@ -115,6 +127,8 @@ export class BuildAutocompleteFieldComponent implements OnChanges {
     const nextCycle = trimText(this.cycleBuild);
     this.valueSig.set(nextValue);
     this.trimmedCycleBuild.set(nextCycle);
+    this.overriddenSig.set(Boolean(this.overridden));
+    this.trimmedOverrideLabel.set(trimText(this.overrideLabel));
     const trimmedValue = trimText(nextValue);
     if (trimmedValue === '' || trimmedValue === nextCycle) {
       this.isFiltering.set(false);
@@ -191,6 +205,7 @@ export class BuildAutocompleteFieldComponent implements OnChanges {
       targets: this.targets,
       branchLookupTargets: this.branchLookupTargets,
       fixedBranch: this.fixedBranch,
+      defaultBranch: this.defaultBranch,
       cycleBuild: this.cycleBuild,
       allowBranchSwitch: this.allowBranchSwitch,
       autoOpenBranchPicker: this.autoOpenBranchPicker,

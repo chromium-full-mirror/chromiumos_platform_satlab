@@ -189,6 +189,7 @@ export class BuildSuggestionsController {
     const knownBranch =
       ctx.userBranch ||
       ctx.fixedBranch ||
+      ctx.defaultBranch ||
       (ctx.cycleBuild && ctx.cycleBuild === this.resolvedCycleBuild
         ? this.resolvedCycleBranch
         : '');

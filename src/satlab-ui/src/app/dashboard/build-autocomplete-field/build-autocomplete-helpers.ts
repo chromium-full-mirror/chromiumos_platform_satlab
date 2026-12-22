@@ -11,6 +11,7 @@ export interface IBuildLoadContext {
   readonly targets: readonly string[];
   readonly branchLookupTargets: readonly string[];
   readonly fixedBranch: string;
+  readonly defaultBranch: string;
   readonly cycleBuild: string;
   readonly userBranch: string;
   readonly allowBranchSwitch: boolean;
@@ -181,6 +182,8 @@ export interface IBuildContextInputs {
   readonly targets: readonly string[];
   readonly branchLookupTargets: readonly string[];
   readonly fixedBranch: string;
+  /** Optional preselected branch when branch switching remains allowed. */
+  readonly defaultBranch?: string;
   readonly cycleBuild: string;
   readonly allowBranchSwitch: boolean;
   readonly autoOpenBranchPicker: boolean;
@@ -204,6 +207,7 @@ export function createBuildLoadContext(
     board
   );
   const fixedBranch = trimText(params.fixedBranch);
+  const defaultBranch = trimText(params.defaultBranch);
   const cycleBuild = trimText(params.cycleBuild);
   const resolvedUserBranch = fixedBranch ? '' : trimText(userBranch);
   const allowBranchSwitch = params.allowBranchSwitch && !fixedBranch;
@@ -217,6 +221,7 @@ export function createBuildLoadContext(
           targets,
           branchLookupTargets,
           fixedBranch,
+          defaultBranch,
           cycleBuild,
           resolvedUserBranch,
           allowBranchSwitch,
@@ -232,6 +237,7 @@ export function createBuildLoadContext(
     targets,
     branchLookupTargets,
     fixedBranch,
+    defaultBranch,
     cycleBuild,
     userBranch: resolvedUserBranch,
     allowBranchSwitch,

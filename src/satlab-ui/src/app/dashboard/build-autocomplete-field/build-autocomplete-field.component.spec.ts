@@ -1206,4 +1206,83 @@ describe('BuildAutocompleteFieldComponent', () => {
     const fixture = TestBed.createComponent(BuildAutocompleteFieldComponent);
     expect(() => fixture.componentInstance.focusInputQuietly()).not.toThrow();
   });
+
+  it('renders custom overrideLabel even when cycleBuild is empty and keeps Reset working', () => {
+    const {fixture, el} = setup({
+      value: '15300002',
+      overridden: true,
+      label: 'Test build for CTS',
+      overrideLabel: 'Overrides branch git_main-cts',
+      overrideCueTestId: 'override-cue',
+      resetBtnTestId: 'reset-btn',
+    });
+    const resetSpy = spyOn(fixture.componentInstance.resetToCycle, 'emit');
+    expect(query(el, 'reset-btn')?.getAttribute('aria-label')).toBe(
+      'Reset Test build for CTS'
+    );
+    expect(query(el, 'override-cue')?.textContent).toContain(
+      'Overrides branch git_main-cts'
+    );
+    query<HTMLButtonElement>(el, 'reset-btn')!.click();
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('preselects defaultBranch while keeping branch switching enabled and honors user selection', () => {
+    const {fixture, el, internals} = setup(
+      {
+        board: 'brya',
+        model: 'vell',
+        targets: ['test_suites_x86_64'],
+        branchLookupTargets: ['aosp_x86_64'],
+        defaultBranch: 'git_main-cts',
+      },
+      s => {
+        s.listBranches.and.returnValue(of(['git_main-cts', 'arsp-27Q1-cts']));
+        s.listBuilds.and.returnValue(of(['15300001']));
+      }
+    );
+
+    expect(suggestionsSpy.listBuilds).toHaveBeenCalledWith(
+      'brya',
+      'git_main-cts',
+      ['test_suites_x86_64']
+    );
+    expect(query(el, 'toggle-branch-picker-btn')?.textContent?.trim()).toBe(
+      'Change branch'
+    );
+
+    // User switches branch: overrides defaultBranch.
+    query<HTMLButtonElement>(el, 'toggle-branch-picker-btn')!.click();
+    fixture.detectChanges();
+    internals.onBranchSelected('arsp-27Q1-cts');
+    fixture.detectChanges();
+    expect(suggestionsSpy.listBuilds).toHaveBeenCalledWith(
+      'brya',
+      'arsp-27Q1-cts',
+      ['test_suites_x86_64']
+    );
+  });
+
+  it('renders custom cycleTag on the matching suggestion option', () => {
+    const {fixture, el} = setup(
+      {
+        board: 'brya',
+        model: 'vell',
+        targets: ['test_suites_x86_64'],
+        defaultBranch: 'git_main-cts',
+        cycleBuild: '15300001',
+        cycleTag: '(Default)',
+      },
+      s => s.listBuilds.and.returnValue(of(['15300001', '15300002']))
+    );
+
+    const input = query<HTMLInputElement>(el, 'os-build-input')!;
+    input.focus();
+    input.dispatchEvent(new Event('focusin'));
+    fixture.detectChanges();
+    const tag = panelOptions(input)[0].querySelector(
+      '[data-testid="build-cycle-tag"]'
+    );
+    expect(tag?.textContent?.trim()).toBe('(Default)');
+  });
 });
