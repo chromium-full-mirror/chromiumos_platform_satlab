@@ -8,6 +8,8 @@ SOURCE_DIR="$CLONE_DIR/os-dependent/ubuntu/scripts"
 TARGET_DIR="/etc/satlab"
 STAGING_DIR="/etc/satlab.staged"
 CONF_FILE="$TARGET_DIR/satlab.conf"
+VERSION_FILE="$TARGET_DIR/.scripts_version"
+STAGED_VERSION_FILE="$STAGING_DIR/.scripts_version"
 SA_FILE="/home/satlab/keys/pubsub-key-do-not-delete.json"
 
 # Default to release if not set in conf
@@ -18,18 +20,21 @@ fi
 
 echo "--- Satlab Host Script Updater ---"
 
-# Step 1: Determine local running version
-CURRENT_VERSION=$(docker inspect --format='{{range .Config.Env}}{{println .}}{{end}}' compose 2>/dev/null | grep '^BUILD_VERSION=' | cut -d'=' -f2 | tr -d '\r' || true)
+# Step 1: Determine local host script version
+CURRENT_VERSION=""
+if [ -f "$VERSION_FILE" ]; then
+    CURRENT_VERSION=$(tr -d '\r\n' < "$VERSION_FILE" 2>/dev/null || true)
+fi
 
 if [ -z "$CURRENT_VERSION" ]; then
-    echo "Warning: Could not determine CURRENT_VERSION from running 'compose' container. Will force check."
+    echo "Warning: Could not determine CURRENT_VERSION from $VERSION_FILE. Will force check."
 else
     echo "Current local version: $CURRENT_VERSION"
 fi
 
 # Step 2: Authenticate with Artifact Registry using the Service Account from the Docker volume
 echo "Retrieving Service Account key from satlab_keys volume..."
-SA_JSON=$(docker exec compose cat /home/satlab/keys/pubsub-key-do-not-delete.json 2>/dev/null || true)
+SA_JSON=$(docker exec compose cat "$SA_FILE" 2>/dev/null || true)
 
 if [ -z "$SA_JSON" ]; then
     echo "Error: Could not read service account JSON from the 'compose' container."
@@ -63,7 +68,21 @@ echo "Remote '$LABEL' version: $REMOTE_VERSION"
 
 # Step 4: Compare versions
 if [ "$CURRENT_VERSION" == "$REMOTE_VERSION" ]; then
+    if [ -f "$STAGED_VERSION_FILE" ]; then
+        echo "Removing obsolete staged update in $STAGING_DIR."
+        rm -rf "$STAGING_DIR"
+    fi
     echo "Local version matches remote. No host script updates required."
+    exit 0
+fi
+
+STAGED_VERSION=""
+if [ -f "$STAGED_VERSION_FILE" ]; then
+    STAGED_VERSION=$(tr -d '\r\n' < "$STAGED_VERSION_FILE" 2>/dev/null || true)
+fi
+
+if [ "$STAGED_VERSION" == "$REMOTE_VERSION" ]; then
+    echo "Version $REMOTE_VERSION is already staged in $STAGING_DIR for the next reboot."
     exit 0
 fi
 
@@ -89,20 +108,35 @@ else
     exit 1
 fi
 
-# Step 6: Detect changes using rsync (skip the config file)
-CHANGES=$(rsync -anvc --out-format="%n" --exclude="satlab.conf" "$SOURCE_DIR/" "$TARGET_DIR/" | grep -v 'sending incremental file list' | grep -v 'sent .* bytes' | grep -v 'total size' | sed '/^\s*$/d' || true)
+# Step 6: Detect changes using rsync (skip config and version tracking files)
+RSYNC_OUT=$(rsync -anvc --out-format="%n" --exclude="satlab.conf" --exclude=".scripts_version" "$SOURCE_DIR/" "$TARGET_DIR/")
+CHANGES=$(printf '%s\n' "$RSYNC_OUT" | grep -v 'sending incremental file list' | grep -v 'sent .* bytes' | grep -v 'total size' | grep -v '/$' | sed '/^\s*$/d' || true)
 
 if [ -n "$CHANGES" ]; then
     echo "Differences detected in host scripts:"
     echo "$CHANGES"
     echo "Staging updates for the next reboot..."
 
-    mkdir -p "$STAGING_DIR"
-    rsync -a "$SOURCE_DIR/" "$STAGING_DIR/"
+    STAGING_TMP="${STAGING_DIR}.tmp"
+    STAGING_OLD="${STAGING_DIR}.old"
+    rm -rf "$STAGING_TMP" "$STAGING_OLD"
+    mkdir -p "$STAGING_TMP"
+    rsync -a "$SOURCE_DIR/" "$STAGING_TMP/"
+    echo "$REMOTE_VERSION" > "$STAGING_TMP/.scripts_version"
+    if [ -d "$STAGING_DIR" ]; then
+        mv "$STAGING_DIR" "$STAGING_OLD"
+    fi
+    mv "$STAGING_TMP" "$STAGING_DIR"
+    rm -rf "$STAGING_OLD"
 
     echo "Updates successfully staged in $STAGING_DIR."
 else
     echo "No differences found in host scripts for version $REMOTE_VERSION."
+    if [ -f "$STAGED_VERSION_FILE" ]; then
+        echo "Removing obsolete staged update in $STAGING_DIR."
+        rm -rf "$STAGING_DIR"
+    fi
+    echo "$REMOTE_VERSION" > "$VERSION_FILE"
 fi
 
 # Cleanup

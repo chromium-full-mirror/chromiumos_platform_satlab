@@ -15,6 +15,7 @@ if [ -d "$STAGING_DIR" ] && [ "$(ls -A "$STAGING_DIR")" ]; then
         CURR_DRONE=$(grep '^DRONE_HOSTNAME=' "$LIVE_CONF" | cut -d'=' -f2 | tr -d '"'\''')
         CURR_EXT_PORT=$(grep '^EXTERNAL_PORT_TO_INTERNET=' "$LIVE_CONF" | cut -d'=' -f2 | tr -d '"'\''')
         CURR_INT_PORT=$(grep '^INTERNAL_PORT_TO_DUTS=' "$LIVE_CONF" | cut -d'=' -f2 | tr -d '"'\''')
+        CURR_LABEL=$(grep '^LABEL=' "$LIVE_CONF" | tail -n 1 | cut -d'=' -f2 | tr -d '"'\''\r')
 
         # 2. Backwards compatibility check
         # If HOST_IDENTIFIER is empty but DRONE_HOSTNAME has a value
@@ -31,6 +32,9 @@ if [ -d "$STAGING_DIR" ] && [ "$(ls -A "$STAGING_DIR")" ]; then
         sed -i "s|^DRONE_HOSTNAME=.*|DRONE_HOSTNAME=satlab-\${HOST_IDENTIFIER}|" "$STAGED_CONF"
         sed -i "s|^EXTERNAL_PORT_TO_INTERNET=.*|EXTERNAL_PORT_TO_INTERNET=${CURR_EXT_PORT}|" "$STAGED_CONF"
         sed -i "s|^INTERNAL_PORT_TO_DUTS=.*|INTERNAL_PORT_TO_DUTS=${CURR_INT_PORT}|" "$STAGED_CONF"
+        if [ -n "$CURR_LABEL" ]; then
+            sed -i "s|^LABEL=.*|LABEL=${CURR_LABEL}|" "$STAGED_CONF"
+        fi
 
         echo "Migration complete. Ready to apply updates."
     else
