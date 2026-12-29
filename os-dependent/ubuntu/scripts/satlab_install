@@ -18,8 +18,8 @@ C_RED='\033[0;31m'
 B_WHITE='\033[1;37m'
 C_NC='\033[0m' # No Color
 
-# --- Default channel ---
-CHANNEL="release"
+# --- Software channel (defaults to existing satlab.conf LABEL or release) ---
+CHANNEL=""
 
 # --- Argument Parsing ---
 for arg in "$@"; do
@@ -56,6 +56,9 @@ CONFIG="/etc/satlab/satlab.conf"
 if [[ -f "$CONFIG" ]]; then
     source "$CONFIG"
 fi
+
+# Preserve existing channel from satlab.conf on re-runs unless overridden via CLI.
+CHANNEL="${CHANNEL:-${LABEL:-release}}"
 
 # Verify set_config was loaded from the file; if not, define it as a fallback.
 # This ensures the script works on a fresh system.
@@ -281,6 +284,8 @@ fi
 host_identifier="5w$(cat /etc/machine-id | sha256sum | head -c 10)"
 echo "Setting Satlab hostname: ${host_identifier}"
 set_config "HOST_IDENTIFIER" "$host_identifier"
+set_config "LABEL" "$CHANNEL"
+source "$CONFIG"
 
 # --- Download images ---
 
@@ -326,7 +331,6 @@ systemctl daemon-reload
 systemctl enable satlab-upstart
 systemctl enable satlab-host-server
 systemctl enable satlab-apply-staged-updates.service
-systemctl enable satlab-stage-updates.service
 systemctl enable satlab-stage-updates.timer
 
 # --- Finish the installation ---
