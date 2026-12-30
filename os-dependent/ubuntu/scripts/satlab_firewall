@@ -6,9 +6,9 @@
 # Atomically configures default-deny IPv4 and IPv6 iptables firewall rules for
 # Ubuntu Satlab hosts to block external and untrusted access to internal Satlab
 # services, Docker daemon ports, host_server, and compose container ports while
-# preserving SSH (22 -> satlab_remote_access, 2233 -> host sshd, including from
-# the internal DUT network), internal DUT-network cacheserver/DHCP/DNS,
-# inter-container traffic, and DUT NAT.
+# preserving SSH (22 -> satlab_remote_access, 2233 -> host sshd from external,
+# internal DUT network, and satlab_remote_access), internal DUT-network
+# cacheserver/DHCP/DNS, inter-container traffic, and DUT NAT.
 
 set -euo pipefail
 
@@ -68,11 +68,16 @@ ensure_chain_first() {
 # Allow Docker bridges to reach cacheserver (8082) and ICMP, and restrict
 # unauthenticated host_server (7002) to docker0 plus satlab_rpcserver (.4) and
 # satlab_remote_access (.50) on default_satlab (${SATLAB_SUBNET}).
+# Allow host SSH (2233) from docker0 and satlab_remote_access (.50) so users
+# inside satlab_remote_access can SSH to the host (e.g. via get_host_ip or
+# dockerhost) without exposing host SSH to unprivileged default_satlab
+# containers.
 # Allow Docker daemon TCP (2375/2376) only from docker0 (compose and
 # satlab_remote_access) and the specific default_satlab containers that require
 # Docker API access (drone .10 for nested servod/PARIS/Tast containers,
 # satlab_rpcserver .4, bols .8, satlab_remote_access .50); unprivileged
 # containers such as satlab-ui (.6) and envoy-proxy (.5) remain blocked.
+-A SATLAB-INPUT -i docker0 -p tcp --dport 2233 -j RETURN
 -A SATLAB-INPUT -i docker0 -p tcp --dport 2375 -j RETURN
 -A SATLAB-INPUT -i docker0 -p tcp --dport 2376 -j RETURN
 -A SATLAB-INPUT -i docker0 -p tcp --dport 7002 -j RETURN
@@ -80,6 +85,7 @@ ensure_chain_first() {
 -A SATLAB-INPUT -i docker0 -p icmp -j RETURN
 -A SATLAB-INPUT -i docker0 -j DROP
 
+-A SATLAB-INPUT -i br-+ -s 192.168.100.50/32 -p tcp --dport 2233 -j RETURN
 -A SATLAB-INPUT -i br-+ -s 192.168.100.4/32 -p tcp --dport 2375 -j RETURN
 -A SATLAB-INPUT -i br-+ -s 192.168.100.4/32 -p tcp --dport 2376 -j RETURN
 -A SATLAB-INPUT -i br-+ -s 192.168.100.8/32 -p tcp --dport 2375 -j RETURN
@@ -192,6 +198,10 @@ if command -v ip6tables >/dev/null 2>&1 && \
 -A SATLAB-INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 -A SATLAB-INPUT -i lo -j RETURN
 -A SATLAB-INPUT -i wl+ -j DROP
+# Allow host SSH (2233) and ICMPv6/NDP from docker0 (satlab_remote_access),
+# while dropping all other container-to-host IPv6 traffic (including br-+).
+-A SATLAB-INPUT -i docker0 -p tcp --dport 2233 -j RETURN
+-A SATLAB-INPUT -i docker0 -p ipv6-icmp -j RETURN
 -A SATLAB-INPUT -i docker0 -j DROP
 -A SATLAB-INPUT -i br-+ -j DROP
 # ICMPv6 is required for NDP (NS/NA), Router Advertisements, and PMTU discovery.
